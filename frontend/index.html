@@ -1,0 +1,597 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>手语通 · SignBridge Studio — 单双手实时手语翻译系统</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <!-- Minimalist Top Navigation Bar -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect x="1" y="1" width="34" height="34" rx="10" fill="#181A20" />
+            <path
+              d="M13 21.5V13.5C13 12.78 13.58 12.2 14.3 12.2C15.02 12.2 15.6 12.78 15.6 13.5V18M15.6 18V11.3C15.6 10.58 16.18 10 16.9 10C17.62 10 18.2 10.58 18.2 11.3V18M18.2 18V12.2C18.2 11.48 18.78 10.9 19.5 10.9C20.22 10.9 20.8 11.48 20.8 12.2V18.3M20.8 18.3V15C20.8 14.28 21.38 13.7 22.1 13.7C22.82 13.7 23.4 14.28 23.4 15V21.2C23.4 24.6 20.65 27.35 17.25 27.35H16.4C14.2 27.35 12.35 25.92 11.72 23.82L10.35 19.3C10.12 18.58 10.54 17.82 11.26 17.62C11.96 17.42 12.7 17.85 12.92 18.56L13 21.5Z"
+              stroke="#FFFFFF"
+              stroke-width="1.65"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+            <circle cx="26.2" cy="10.8" r="2" fill="#60A5FA" />
+          </svg>
+        </div>
+        <div class="brand-text">
+          <div class="brand-title">手语通 <span class="brand-sep">/</span> SignBridge</div>
+          <div class="brand-sub">单双手实时手语识别与翻译系统</div>
+        </div>
+      </div>
+
+      <nav class="tab-nav" role="tablist" aria-label="主功能导航">
+        <button class="tab-btn active" role="tab" aria-selected="true" data-tab="live">
+          <span>实时翻译台</span>
+        </button>
+        <button class="tab-btn" role="tab" aria-selected="false" data-tab="lexicon">
+          <span>手语词典与录入</span>
+        </button>
+        <button class="tab-btn" role="tab" aria-selected="false" data-tab="analytics">
+          <span>架构与模型评测</span>
+        </button>
+      </nav>
+
+      <div class="status-strip">
+        <div class="health-pill" id="health-pill" title="后端推理引擎实时状态">
+          <span class="health-dot" id="health-dot"></span>
+          <span class="health-label" id="health-text">引擎连接中…</span>
+        </div>
+        <button
+          class="tts-toggle active"
+          id="tts-auto-toggle"
+          type="button"
+          aria-pressed="true"
+          title="翻译完成后自动语音播报"
+        >
+          <svg class="icon-sm" id="tts-svg" viewBox="0 0 20 20" fill="none">
+            <path d="M3.5 7.8h3.1l4.2-3.3v11l-4.2-3.3H3.5a.8.8 0 0 1-.8-.8V8.6a.8.8 0 0 1 .8-.8Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+            <path d="M13.8 7.2a4.2 4.2 0 0 1 0 5.6M15.8 5.2a7 7 0 0 1 0 9.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          </svg>
+          <span id="tts-label">自动朗读</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="studio-main">
+    <!-- ==================== TAB 1: LIVE TRANSLATION STUDIO ==================== -->
+    <section class="tab-panel active" id="tab-live" role="tabpanel">
+      <div class="live-grid">
+        <!-- Left Column: Minimalist Camera Stage + Demo Bar + Quick Gesture Deck -->
+        <div class="live-left">
+          <!-- Minimalist Camera & Dual-Hand Stage Card -->
+          <article class="card stage-card">
+            <div class="stage-topbar">
+              <div class="stage-heading">
+                <h2 class="card-title">实时手势识别视窗</h2>
+                <span class="stage-badge" id="stage-capability-badge">单/双手 42 关键点</span>
+              </div>
+
+              <div class="stage-toolbar">
+                <!-- Recognition Mode Segmented Control -->
+                <div class="seg-control" id="recog-mode-group" role="group" aria-label="识别模式切换">
+                  <button class="seg-item active" type="button" data-recog-mode="auto" title="单手自动单手识别，双手优先识别双手词或独立识别双手">智能双模</button>
+                  <button class="seg-item" type="button" data-recog-mode="two_hands" title="双手入镜时优先匹配双手手语词">双手优先</button>
+                  <button class="seg-item" type="button" data-recog-mode="single" title="仅追踪主手进行单手识别">仅单手</button>
+                </div>
+
+                <button class="btn btn-ghost btn-icon-text active-toggle" id="btn-mirror-toggle" type="button" aria-pressed="true" title="开关摄像头画面镜像翻转">
+                  <svg class="icon-sm" viewBox="0 0 20 20" fill="none">
+                    <path d="M10 3v14M6.5 6.5 3.5 10l3 3.5M13.5 6.5l3 3.5-3 3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                  <span>镜像</span>
+                </button>
+
+                <button class="btn btn-ghost" id="btn-sim-mode" type="button" title="切换回虚拟手势仿真模式">
+                  虚拟仿真
+                </button>
+
+                <button class="btn btn-primary" id="btn-webcam-toggle" type="button">
+                  <svg class="icon-sm" viewBox="0 0 20 20" fill="none">
+                    <path
+                      d="M3.5 6.5A2 2 0 0 1 5.5 4.5h6a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-6a2 2 0 0 1-2-2v-7ZM13.5 8.5l3.5-2v7l-3.5-2v-3Z"
+                      stroke="currentColor"
+                      stroke-width="1.5"
+                      stroke-linejoin="round"
+                    />
+                  </svg>
+                  <span id="btn-webcam-label">开启摄像头</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Friendly non-blocking notice for webcam/CDN fallback -->
+            <div class="stage-notice hidden" id="camera-notice" role="status">
+              <span class="notice-badge">提示</span>
+              <span class="notice-text" id="camera-notice-text"></span>
+              <button class="notice-close" id="camera-notice-close" type="button" aria-label="关闭提示">×</button>
+            </div>
+
+            <!-- Unobstructed 16:9 Minimalist Camera Viewport -->
+            <div class="stage-viewport" id="stage-viewport">
+              <video id="webcam-video" autoplay playsinline muted class="stage-video"></video>
+              <canvas id="hand-stage" aria-label="单双手 21/42 关键点手部骨骼实时渲染画布"></canvas>
+
+              <!-- Minimal Top-Left Pill -->
+              <div class="hud-tl">
+                <div class="hud-chip" id="hud-mode-badge">
+                  <span class="hud-dot"></span>
+                  <span id="hud-mode-text">虚拟仿真</span>
+                  <span class="hud-divider">·</span>
+                  <span class="hud-sub" id="hud-active-sign">待机演示 · 你好</span>
+                </div>
+              </div>
+
+              <!-- Minimal Top-Right Telemetry Pill -->
+              <div class="hud-tr">
+                <div class="hud-chip hud-mono">
+                  <span id="hud-fps">60</span> FPS
+                  <span class="hud-divider">·</span>
+                  <span id="hud-latency">-- ms</span>
+                  <span class="hud-divider">·</span>
+                  <span id="hud-hand-count">1 手</span>
+                </div>
+              </div>
+
+              <!-- Sleek Low-Profile Bottom Subtitle & Meaning Strip -->
+              <div class="stage-caption-bar" id="stage-meaning-dock" aria-live="polite">
+                <div class="caption-left">
+                  <span class="caption-mode-tag" id="overlay-hand-tag">单手</span>
+                  <strong class="caption-gloss" id="overlay-sign-gloss">等待识别</strong>
+                  <span class="caption-pinyin" id="overlay-sign-pinyin"></span>
+                  <span class="caption-conf" id="overlay-sign-conf">--%</span>
+                </div>
+                <div class="caption-right">
+                  <span class="caption-sub-label">字幕</span>
+                  <span class="caption-sub-text" id="overlay-live-subtitle">等待连续手语翻译…</span>
+                </div>
+                <div class="caption-stability-track">
+                  <div class="caption-stability-fill" id="hud-stability-fill"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Clean Below-Stage Dual-Hand Status & Compact Telemetry Strip -->
+            <div class="stage-footer-dock">
+              <div class="hand-slots">
+                <div class="hand-slot" id="slot-left-hand">
+                  <span class="hand-slot-badge badge-l">L</span>
+                  <div class="hand-slot-body">
+                    <span class="hand-slot-label">左手</span>
+                    <strong class="hand-slot-val" id="slot-left-val">未入镜</strong>
+                  </div>
+                  <span class="hand-slot-conf" id="slot-left-conf">--</span>
+                </div>
+                <div class="hand-slot" id="slot-right-hand">
+                  <span class="hand-slot-badge badge-r">R</span>
+                  <div class="hand-slot-body">
+                    <span class="hand-slot-label">右手</span>
+                    <strong class="hand-slot-val" id="slot-right-val">待机</strong>
+                  </div>
+                  <span class="hand-slot-conf" id="slot-right-conf">--</span>
+                </div>
+              </div>
+
+              <div class="stage-footer-meta">
+                <span class="footer-desc" id="overlay-sign-desc">支持单手 42 词与双手 24 词（共 66 词）实时识别，内置本地手部追踪模型，开启摄像头即可使用</span>
+                <div class="footer-metrics">
+                  <span class="footer-kv">展开 <strong id="hud-openness">--%</strong></span>
+                  <span class="footer-kv" id="footer-distance-wrap">间距 <strong id="hud-inter-dist">--</strong></span>
+                  <div class="mini-curl-strip" aria-label="五指弯曲度">
+                    <span class="mc-item" title="拇指"><i><b id="hud-curl-0"></b></i><em>拇</em></span>
+                    <span class="mc-item" title="食指"><i><b id="hud-curl-1"></b></i><em>食</em></span>
+                    <span class="mc-item" title="中指"><i><b id="hud-curl-2"></b></i><em>中</em></span>
+                    <span class="mc-item" title="无名指"><i><b id="hud-curl-3"></b></i><em>无</em></span>
+                    <span class="mc-item" title="小指"><i><b id="hud-curl-4"></b></i><em>小</em></span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <!-- Continuous Sentence Demo Bar -->
+          <article class="card demo-card">
+            <div class="card-header compact">
+              <div class="header-title-group">
+                <h3 class="card-title">连续手语一键演示</h3>
+                <span class="card-sub">覆盖单手与单双手混合连续语句</span>
+              </div>
+              <button class="btn btn-subtle btn-sm hidden" id="btn-stop-demo" type="button">停止播放</button>
+            </div>
+            <div class="demo-grid" id="demo-sentences-container">
+              <div class="skeleton-loader">正在加载连续手语句子演示…</div>
+            </div>
+          </article>
+
+          <!-- Quick Gesture Deck -->
+          <article class="card deck-card">
+            <div class="card-header compact">
+              <div class="header-title-group">
+                <h3 class="card-title">快捷手势触发</h3>
+                <span class="card-sub">点击词条驱动单手或双手骨骼仿真识别</span>
+              </div>
+              <div class="mini-filter-group" id="deck-category-filters"></div>
+            </div>
+            <div class="gesture-deck" id="quick-gesture-deck">
+              <div class="skeleton-loader">正在加载手语词表…</div>
+            </div>
+          </article>
+        </div>
+
+        <!-- Right Column: ISLR -> CSLR -> SLT -> History -->
+        <div class="live-right">
+          <!-- Card 1: ISLR Isolated Sign Recognition -->
+          <article class="card pipeline-card">
+            <div class="card-header compact">
+              <div class="header-title-group">
+                <span class="step-label">01 · ISLR</span>
+                <h3 class="card-title">孤立词实时识别</h3>
+              </div>
+              <span class="mono-pill" id="islr-latency-pill">-- ms</span>
+            </div>
+
+            <div class="islr-hero">
+              <div class="islr-best">
+                <div class="islr-best-meta">
+                  <span class="category-chip" id="islr-best-category">等待输入</span>
+                  <span class="hand-mode-chip" id="islr-hand-mode-chip">单手</span>
+                  <span class="mono-subtle" id="islr-palm-orient">掌向 --</span>
+                </div>
+                <div class="islr-best-gloss" id="islr-best-gloss">—</div>
+              </div>
+              <div class="confidence-ring-wrap" aria-label="识别置信度">
+                <svg class="confidence-ring" viewBox="0 0 64 64">
+                  <circle class="ring-bg" cx="32" cy="32" r="26" />
+                  <circle class="ring-fg" id="islr-conf-ring" cx="32" cy="32" r="26" />
+                </svg>
+                <span class="confidence-ring-text" id="islr-conf-text">0%</span>
+              </div>
+            </div>
+
+            <div class="topk-list" id="islr-topk-list">
+              <div class="topk-empty">点击左侧演示句、快捷手势或开启摄像头查看 Top-3 置信度</div>
+            </div>
+
+            <div class="telemetry-section">
+              <div class="telemetry-header">
+                <span>五指弯曲度遥测</span>
+                <span class="mono-subtle">展开度 <strong id="telemetry-openness">--%</strong></span>
+              </div>
+              <div class="finger-bars" id="telemetry-finger-bars">
+                <div class="finger-row"><span>拇指</span><div class="bar-track"><div class="bar-fill" id="curl-bar-0"></div></div><span class="mono-val" id="curl-val-0">0.00</span></div>
+                <div class="finger-row"><span>食指</span><div class="bar-track"><div class="bar-fill" id="curl-bar-1"></div></div><span class="mono-val" id="curl-val-1">0.00</span></div>
+                <div class="finger-row"><span>中指</span><div class="bar-track"><div class="bar-fill" id="curl-bar-2"></div></div><span class="mono-val" id="curl-val-2">0.00</span></div>
+                <div class="finger-row"><span>无名指</span><div class="bar-track"><div class="bar-fill" id="curl-bar-3"></div></div><span class="mono-val" id="curl-val-3">0.00</span></div>
+                <div class="finger-row"><span>小指</span><div class="bar-track"><div class="bar-fill" id="curl-bar-4"></div></div><span class="mono-val" id="curl-val-4">0.00</span></div>
+              </div>
+            </div>
+          </article>
+
+          <!-- Card 2: CSLR Continuous Gloss Stream -->
+          <article class="card pipeline-card">
+            <div class="card-header compact">
+              <div class="header-title-group">
+                <span class="step-label">02 · CSLR</span>
+                <h3 class="card-title">连续手语词流</h3>
+              </div>
+              <div class="btn-group">
+                <button class="btn btn-subtle btn-sm" id="btn-cslr-reset" type="button">清空</button>
+                <button class="btn btn-primary btn-sm" id="btn-slt-translate" type="button">立即翻译</button>
+              </div>
+            </div>
+            <div class="gloss-stream" id="cslr-gloss-stream">
+              <div class="gloss-empty">尚未捕获手语词流。播放演示句、点击快捷手势或摄像头比划后，词元将自动去重入列。</div>
+            </div>
+          </article>
+
+          <!-- Card 3: SLT Natural Chinese Translation -->
+          <article class="card pipeline-card slt-card">
+            <div class="card-header compact">
+              <div class="header-title-group">
+                <span class="step-label">03 · SLT</span>
+                <h3 class="card-title">自然汉语翻译</h3>
+              </div>
+              <div class="btn-group">
+                <button class="btn btn-subtle btn-sm" id="btn-slt-speak" type="button" title="语音播报翻译结果">
+                  语音播报
+                </button>
+                <button class="btn btn-subtle btn-sm" id="btn-slt-copy" type="button" title="复制翻译文本">
+                  复制文本
+                </button>
+              </div>
+            </div>
+
+            <div class="slt-surface">
+              <div class="slt-text is-placeholder" id="slt-translation-text">等待手语词流输入，自动生成自然流畅汉语…</div>
+              <div class="slt-meta-row">
+                <span class="grammar-badge" id="slt-grammar-note">手语语序 → 自然汉语</span>
+                <span class="mono-subtle" id="slt-meta-info">置信度 --</span>
+              </div>
+            </div>
+          </article>
+
+          <!-- Card 4: Translation History -->
+          <article class="card pipeline-card history-card">
+            <div class="card-header compact">
+              <div class="header-title-group">
+                <h3 class="card-title">最近翻译记录</h3>
+              </div>
+              <button class="btn btn-ghost btn-sm" id="btn-clear-history" type="button">清空记录</button>
+            </div>
+            <div class="history-list" id="history-list">
+              <div class="history-empty">暂无历史翻译记录</div>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: LEXICON & CUSTOM ENROLLMENT ==================== -->
+    <section class="tab-panel" id="tab-lexicon" role="tabpanel">
+      <!-- Custom Few-Shot Gesture Enrollment Card -->
+      <article class="card enroll-card">
+        <div class="card-header">
+          <div class="header-title-group">
+            <h2 class="card-title">自定义手势少样本录入</h2>
+            <span class="card-sub">支持单手 90D 与双手 200D 原型增量注册，无需重训即时生效</span>
+          </div>
+          <div class="enroll-switches">
+            <div class="seg-control" role="group" aria-label="单双手类型">
+              <button class="seg-item active" id="enroll-hand-single" type="button">单手手势</button>
+              <button class="seg-item" id="enroll-hand-two" type="button">双手手势</button>
+            </div>
+            <div class="seg-control" role="group" aria-label="录入方式">
+              <button class="seg-item active" id="enroll-mode-slider" type="button">滑块合成</button>
+              <button class="seg-item" id="enroll-mode-webcam" type="button">摄像头采集 5 帧</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="enroll-grid">
+          <div class="enroll-preview-wrap">
+            <canvas id="enroll-preview-canvas" aria-label="自定义手势预览画布"></canvas>
+            <div class="enroll-preview-caption" id="enroll-preview-caption">拖动右侧五指弯曲滑块，实时合成手型</div>
+          </div>
+
+          <form class="enroll-form" id="enroll-form">
+            <div class="form-row-2">
+              <label class="field">
+                <span class="field-label">手语词汇 (Gloss)</span>
+                <input
+                  type="text"
+                  id="enroll-gloss"
+                  placeholder="例如：比心、鼓掌、喝茶"
+                  maxlength="16"
+                  required
+                />
+              </label>
+              <label class="field">
+                <span class="field-label">所属类别</span>
+                <select id="enroll-category">
+                  <option value="自定义手势">自定义手势</option>
+                  <option value="日常问候">日常问候</option>
+                  <option value="紧急求助">紧急求助</option>
+                  <option value="生活高频">生活高频</option>
+                  <option value="情感社交">情感社交</option>
+                  <option value="数字手势">数字手势</option>
+                </select>
+              </label>
+            </div>
+
+            <!-- Slider Mode Controls -->
+            <div class="enroll-sliders" id="enroll-slider-panel">
+              <div class="slider-row">
+                <label for="slider-curl-0">拇指弯曲</label>
+                <input type="range" id="slider-curl-0" min="0" max="1" step="0.02" value="0.12" />
+                <span class="mono-val" id="slider-val-0">0.12</span>
+              </div>
+              <div class="slider-row">
+                <label for="slider-curl-1">食指弯曲</label>
+                <input type="range" id="slider-curl-1" min="0" max="1" step="0.02" value="0.08" />
+                <span class="mono-val" id="slider-val-1">0.08</span>
+              </div>
+              <div class="slider-row">
+                <label for="slider-curl-2">中指弯曲</label>
+                <input type="range" id="slider-curl-2" min="0" max="1" step="0.02" value="0.88" />
+                <span class="mono-val" id="slider-val-2">0.88</span>
+              </div>
+              <div class="slider-row">
+                <label for="slider-curl-3">无名指弯曲</label>
+                <input type="range" id="slider-curl-3" min="0" max="1" step="0.02" value="0.90" />
+                <span class="mono-val" id="slider-val-3">0.90</span>
+              </div>
+              <div class="slider-row">
+                <label for="slider-curl-4">小指弯曲</label>
+                <input type="range" id="slider-curl-4" min="0" max="1" step="0.02" value="0.10" />
+                <span class="mono-val" id="slider-val-4">0.10</span>
+              </div>
+              <div class="slider-row">
+                <label for="slider-tilt">手掌倾角</label>
+                <input type="range" id="slider-tilt" min="-0.6" max="0.6" step="0.03" value="0" />
+                <span class="mono-val" id="slider-val-tilt">0.00</span>
+              </div>
+              <div class="slider-row slider-dual-only hidden" id="slider-spacing-row">
+                <label for="slider-spacing">双手间距</label>
+                <input type="range" id="slider-spacing" min="0.10" max="0.46" step="0.02" value="0.28" />
+                <span class="mono-val" id="slider-val-spacing">0.28</span>
+              </div>
+            </div>
+
+            <!-- Webcam Capture Controls -->
+            <div class="enroll-webcam-panel hidden" id="enroll-webcam-panel">
+              <p class="enroll-webcam-desc" id="enroll-webcam-desc">
+                请先在「实时翻译台」开启摄像头，对准单手或双手后连续采集 5 帧关键点样本。
+              </p>
+              <div class="webcam-capture-bar">
+                <button class="btn btn-subtle" id="btn-enroll-capture" type="button">采集当前帧 (0/5)</button>
+                <button class="btn btn-ghost btn-sm" id="btn-enroll-clear-frames" type="button">重置样本</button>
+              </div>
+              <div class="capture-dots" id="enroll-capture-dots">
+                <span class="cap-dot"></span><span class="cap-dot"></span><span class="cap-dot"></span><span class="cap-dot"></span><span class="cap-dot"></span>
+              </div>
+            </div>
+
+            <div class="enroll-submit-row">
+              <button class="btn btn-primary" id="btn-enroll-submit" type="submit">
+                提交录入并注册至词表
+              </button>
+              <span class="enroll-status" id="enroll-status-msg"></span>
+            </div>
+          </form>
+        </div>
+      </article>
+
+      <!-- Lexicon Filter Toolbar -->
+      <div class="lexicon-toolbar">
+        <div class="filter-pills" id="lexicon-category-pills"></div>
+        <div class="search-box">
+          <svg class="search-icon" viewBox="0 0 20 20" fill="none">
+            <circle cx="9" cy="9" r="5.5" stroke="currentColor" stroke-width="1.5" />
+            <path d="M13.5 13.5L17 17" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+          </svg>
+          <input type="search" id="lexicon-search" placeholder="搜索手语词汇、拼音或手型描述…" />
+          <span class="mono-pill" id="lexicon-count-badge">0 词</span>
+        </div>
+      </div>
+
+      <!-- 32+ CSL Sign Cards Grid -->
+      <div class="lexicon-grid" id="lexicon-grid">
+        <div class="skeleton-loader">正在加载中国手语标准词典…</div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: ARCHITECTURE & EVALUATION ==================== -->
+    <section class="tab-panel" id="tab-analytics" role="tabpanel">
+      <!-- 4-Stage Architecture Pipeline Diagram -->
+      <article class="card arch-card">
+        <div class="card-header">
+          <div class="header-title-group">
+            <h2 class="card-title">端到端单双手识别与手语翻译四阶段管线</h2>
+            <span class="card-sub">易靖国 (2016) / 周飞燕 (2017) / 关忠 (2026) · 支持单手 21 点与双手 42 点并行追踪</span>
+          </div>
+          <button class="btn btn-primary" id="btn-retrain-model" type="button">
+            <span class="spinner hidden" id="retrain-spinner"></span>
+            <span id="retrain-label">重新训练模型</span>
+          </button>
+        </div>
+
+        <div class="pipeline-diagram">
+          <div class="pipe-node">
+            <span class="pipe-num">01</span>
+            <h4>单双手关键点采集</h4>
+            <p>MediaPipe Hands 双手模式实时提取 21/42 个三维手部关节点与左右手标签，支持镜像翻转与离线仿真。</p>
+            <span class="pipe-tag">21 / 42 × 3D Landmarks</span>
+          </div>
+          <div class="pipe-arrow" aria-hidden="true">→</div>
+          <div class="pipe-node">
+            <span class="pipe-num">02</span>
+            <h4>90D / 200D 几何特征</h4>
+            <p>单手提取 90 维镜像不变几何特征；双手提取对称均值、差分特征与 20 维手间交互距离/夹角/交叠特征。</p>
+            <span class="pipe-tag">90D Single · 200D Dual</span>
+          </div>
+          <div class="pipe-arrow" aria-hidden="true">→</div>
+          <div class="pipe-node">
+            <span class="pipe-num">03</span>
+            <h4>双分支 1D-CNN (ISLR)</h4>
+            <p>单手 42 类与双手 24+1 类双分支一维卷积网络 + 残差分支与余弦原型融合，自动判定组合双手词或独立双姿。</p>
+            <span class="pipe-tag">Dual-Branch 1D-CNN · 66 词</span>
+          </div>
+          <div class="pipe-arrow" aria-hidden="true">→</div>
+          <div class="pipe-node pipe-node-accent">
+            <span class="pipe-num">04</span>
+            <h4>CSLR 去重 &amp; SLT 翻译</h4>
+            <p>滑动窗口稳态投票滤除手势过渡噪声，结合中国手语语序重排与功能词补全输出自然汉语与语音播报。</p>
+            <span class="pipe-tag">Gloss → Natural Chinese</span>
+          </div>
+        </div>
+      </article>
+
+      <!-- 4 KPI Metric Cards -->
+      <div class="kpi-grid">
+        <article class="card kpi-card">
+          <span class="kpi-label">验证集准确率 (单手 / 双手)</span>
+          <div class="kpi-value" id="kpi-accuracy">--%</div>
+          <span class="kpi-sub" id="kpi-dual-accuracy">双手模型 --%</span>
+        </article>
+        <article class="card kpi-card">
+          <span class="kpi-label">宏平均 F1 (Macro-F1)</span>
+          <div class="kpi-value" id="kpi-f1">--%</div>
+          <span class="kpi-sub" id="kpi-dual-f1">双手 Macro-F1 --%</span>
+        </article>
+        <article class="card kpi-card">
+          <span class="kpi-label">平均推理延迟 (Latency)</span>
+          <div class="kpi-value" id="kpi-latency">-- ms</div>
+          <span class="kpi-sub" id="kpi-dual-latency">双手推理 -- ms</span>
+        </article>
+        <article class="card kpi-card">
+          <span class="kpi-label">词表规模 &amp; 模型架构</span>
+          <div class="kpi-value" id="kpi-classes">-- 词</div>
+          <span class="kpi-sub" id="kpi-arch-detail">单双手双分支 1D-CNN</span>
+        </article>
+      </div>
+
+      <!-- Canvas Charts Row -->
+      <div class="charts-grid">
+        <article class="card chart-card">
+          <div class="card-header compact">
+            <div class="header-title-group">
+              <h3 class="card-title">训练损失与验证准确率曲线</h3>
+              <span class="card-sub">悬停查看各 Epoch 指标</span>
+            </div>
+            <div class="chart-controls">
+              <div class="seg-control seg-sm" id="chart-model-switch" role="group" aria-label="切换评测模型">
+                <button class="seg-item active" type="button" data-chart-model="single">单手 (42类)</button>
+                <button class="seg-item" type="button" data-chart-model="dual">双手 (25类)</button>
+              </div>
+              <div class="chart-legend">
+                <span class="legend-item"><i class="dot-loss"></i>Loss</span>
+                <span class="legend-item"><i class="dot-acc"></i>Val Acc</span>
+              </div>
+            </div>
+          </div>
+          <div class="chart-canvas-wrap">
+            <canvas id="chart-training"></canvas>
+            <div class="chart-tooltip hidden" id="tooltip-training"></div>
+          </div>
+        </article>
+
+        <article class="card chart-card">
+          <div class="card-header compact">
+            <div class="header-title-group">
+              <h3 class="card-title">混淆矩阵热力图</h3>
+              <span class="card-sub">悬停查看真实/预测明细</span>
+            </div>
+            <span class="mono-pill" id="cm-summary-pill">24 × 24</span>
+          </div>
+          <div class="chart-canvas-wrap cm-wrap">
+            <canvas id="chart-confusion"></canvas>
+            <div class="chart-tooltip hidden" id="tooltip-confusion"></div>
+          </div>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <!-- Toast Notification -->
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
