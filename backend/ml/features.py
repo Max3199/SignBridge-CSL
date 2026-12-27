@@ -378,3 +378,56 @@ def extract_two_hand_features(
         "per_hand_summary": [sum_a, sum_b],
     }
     return feature_vec, summary
+
+
+def compute_motion_energy(
+    prev_hands: list[list[list[float]]] | np.ndarray | None,
+    curr_hands: list[list[list[float]]] | np.ndarray | None,
+) -> float:
+    """
+    Compute palm-scale-normalized inter-frame motion energy across 1 or 2 hands.
+
+    Returns a non-negative scalar where:
+      - < 0.12: stable / gentle static or small periodic motion
+      - 0.12 .. 0.35: normal dynamic signing motion
+      - > 0.45: rapid hand entry / exit / transition between signs (used for CSLR transition gating)
+    """
+    if prev_hands is None or curr_hands is None:
+        return 0.0
+    try:
+        prev_arr = np.asarray(prev_hands, dtype=np.float32)
+        curr_arr = np.asarray(curr_hands, dtype=np.float32)
+    except Exception:
+        return 0.0
+
+    if prev_arr.ndim == 2 and prev_arr.shape == (21, 3):
+        prev_arr = prev_arr[None, :, :]
+    if curr_arr.ndim == 2 and curr_arr.shape == (21, 3):
+        curr_arr = curr_arr[None, :, :]
+
+    if prev_arr.ndim != 3 or curr_arr.ndim != 3 or prev_arr.shape[0] != curr_arr.shape[0]:
+        return 0.0
+    if prev_arr.shape[1:] != (21, 3) or curr_arr.shape[1:] != (21, 3):
+        return 0.0
+
+    # Match hand ordering cleanly by wrist X so left/right swaps don't spike motion energy
+    if prev_arr.shape[0] == 2:
+        prev_order = np.argsort(prev_arr[:, 0, 0])
+        curr_order = np.argsort(curr_arr[:, 0, 0])
+        prev_arr = prev_arr[prev_order]
+        curr_arr = curr_arr[curr_order]
+
+    energies: list[float] = []
+    key_pts = [0, 4, 8, 9, 12, 16, 20]
+    for h_i in range(curr_arr.shape[0]):
+        p0 = prev_arr[h_i]
+        p1 = curr_arr[h_i]
+        palm_scale = float(np.linalg.norm(p1[9, :2] - p1[0, :2]))
+        if palm_scale < 1e-4:
+            palm_scale = 0.15
+        diff_xy = p1[key_pts, :2] - p0[key_pts, :2]
+        disp = float(np.mean(np.linalg.norm(diff_xy, axis=-1))) / palm_scale
+        energies.append(disp)
+
+    return round(float(np.mean(energies)), 4)
+

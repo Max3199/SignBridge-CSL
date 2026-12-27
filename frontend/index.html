@@ -10,7 +10,7 @@
     href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;600;700&display=swap"
     rel="stylesheet"
   />
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261227_2" />
 </head>
 <body>
   <!-- Minimalist Top Navigation Bar -->
@@ -90,6 +90,7 @@
                   <button class="seg-item active" type="button" data-recog-mode="auto" title="单手自动单手识别，双手优先识别双手词或独立识别双手">智能双模</button>
                   <button class="seg-item" type="button" data-recog-mode="two_hands" title="双手入镜时优先匹配双手手语词">双手优先</button>
                   <button class="seg-item" type="button" data-recog-mode="single" title="仅追踪主手进行单手识别">仅单手</button>
+                  <button class="seg-item" type="button" data-recog-mode="fingerspell" title="汉语手指字母 A-Z 独立指拼模式，支持拼写人名、地名与生僻词">字母指拼</button>
                 </div>
 
                 <button class="btn btn-ghost btn-icon-text active-toggle" id="btn-mirror-toggle" type="button" aria-pressed="true" title="开关摄像头画面镜像翻转">
@@ -189,8 +190,27 @@
                 </div>
               </div>
 
+              <div class="stage-trigger-bar" aria-label="触发防误触与语音播报策略">
+                <div class="trigger-control-group">
+                  <span class="trigger-label">防误触灵敏度</span>
+                  <div class="seg-control seg-sm" id="sensitivity-mode-group" role="group" aria-label="防误触灵敏度档位">
+                    <button class="seg-item" type="button" data-sensitivity="strict" title="最稳健：识别率 ≥ 78% 且定格 0.85s 才翻译，极少误触发">严谨</button>
+                    <button class="seg-item active" type="button" data-sensitivity="standard" title="推荐默认：识别率 ≥ 70% 且定格 0.7s 才翻译，低相似度仅展示百分比">标准</button>
+                    <button class="seg-item" type="button" data-sensitivity="sensitive" title="响应更快：识别率 ≥ 58% 且定格 0.4s 才翻译，适合熟练打手语">灵敏</button>
+                  </div>
+                  <span class="gate-status-pill" id="cslr-gate-pill">待机就绪</span>
+                </div>
+                <div class="trigger-control-group">
+                  <span class="trigger-label">播报方式</span>
+                  <div class="seg-control seg-sm" id="tts-mode-group" role="group" aria-label="自动播报方式">
+                    <button class="seg-item active" type="button" data-tts-mode="sentence" title="比划时仅更新字幕，停顿 1.5 秒或放下手后统一朗读完整句">成句播报</button>
+                    <button class="seg-item" type="button" data-tts-mode="word" title="每稳定录入一个新词元后仅朗读该新词">逐词播报</button>
+                  </div>
+                </div>
+              </div>
+
               <div class="stage-footer-meta">
-                <span class="footer-desc" id="overlay-sign-desc">支持单手 66 词与双手 60 词（共 126 词）实时识别，内置本地手部追踪模型，开启摄像头即可使用</span>
+                <span class="footer-desc" id="overlay-sign-desc">支持 200 核心词（66 单手 + 134 双手）与 26 字母汉语指拼，内置本地追踪模型与 PyTorch GPU 加速</span>
                 <div class="footer-metrics">
                   <span class="footer-kv">展开 <strong id="hud-openness">--%</strong></span>
                   <span class="footer-kv" id="footer-distance-wrap">间距 <strong id="hud-inter-dist">--</strong></span>
@@ -203,6 +223,50 @@
                   </div>
                 </div>
               </div>
+            </div>
+          </article>
+
+          <!-- Bidirectional Reverse Translation Card: Chinese Text / Voice -> 3D Sign Animation -->
+          <article class="card t2s-card">
+            <div class="card-header compact">
+              <div class="header-title-group">
+                <h3 class="card-title">双向翻译 · 汉语 / 语音 → 手语 3D 演示</h3>
+                <span class="card-sub">输入中文或语音朗读，自动转为中国手语词序并驱动舞台单双手骨骼连续打出</span>
+              </div>
+              <div class="seg-control seg-sm" id="t2s-speed-group" role="group" aria-label="演示速度">
+                <button class="seg-item" type="button" data-t2s-speed="0.75">慢速</button>
+                <button class="seg-item active" type="button" data-t2s-speed="1">标准</button>
+                <button class="seg-item" type="button" data-t2s-speed="1.4">快速</button>
+              </div>
+            </div>
+
+            <form class="t2s-input-row" id="t2s-form">
+              <input
+                type="text"
+                id="t2s-input"
+                class="t2s-input"
+                placeholder="输入汉语（如：你好，明天我去车站坐高铁，名字叫BJ）…"
+                maxlength="120"
+              />
+              <button class="btn btn-subtle" id="btn-t2s-voice" type="button" title="点击开始中文语音输入">
+                🎤 语音
+              </button>
+              <button class="btn btn-primary" id="btn-t2s-play" type="submit">
+                ▶ 演示手语
+              </button>
+            </form>
+
+            <div class="t2s-quick-examples" id="t2s-quick-examples">
+              <button class="mini-pill" type="button" data-t2s-sample="你好，请问洗手间在哪里？">问路洗手间</button>
+              <button class="mini-pill" type="button" data-t2s-sample="我头痛，需要去急诊挂号">急诊挂号</button>
+              <button class="mini-pill" type="button" data-t2s-sample="明天我去车站坐高铁">车站坐高铁</button>
+              <button class="mini-pill" type="button" data-t2s-sample="今天天气下雨很冷，出门带雨伞">下雨带雨伞</button>
+              <button class="mini-pill" type="button" data-t2s-sample="你好，我名字叫BJ，很高兴认识你">含指拼自我介绍</button>
+            </div>
+
+            <div class="t2s-output hidden" id="t2s-output">
+              <div class="t2s-gloss-track" id="t2s-gloss-track"></div>
+              <div class="t2s-note" id="t2s-note"></div>
             </div>
           </article>
 
@@ -224,7 +288,7 @@
           <article class="card deck-card">
             <div class="card-header compact">
               <div class="header-title-group">
-                <h3 class="card-title">快捷手势触发 <span class="mono-pill" id="deck-count-pill">126 词</span></h3>
+                <h3 class="card-title">快捷手势触发 <span class="mono-pill" id="deck-count-pill">加载中…</span></h3>
                 <span class="card-sub">点击词条驱动单手或双手骨骼仿真识别</span>
               </div>
               <div class="deck-search-wrap">
@@ -295,6 +359,7 @@
                 <h3 class="card-title">连续手语词流</h3>
               </div>
               <div class="btn-group">
+                <button class="btn btn-subtle btn-sm" id="btn-cslr-undo" type="button" title="撤销最后一个词元">撤销</button>
                 <button class="btn btn-subtle btn-sm" id="btn-cslr-reset" type="button">清空</button>
                 <button class="btn btn-primary btn-sm" id="btn-slt-translate" type="button">立即翻译</button>
               </div>
@@ -336,7 +401,10 @@
               <div class="header-title-group">
                 <h3 class="card-title">最近翻译记录</h3>
               </div>
-              <button class="btn btn-ghost btn-sm" id="btn-clear-history" type="button">清空记录</button>
+              <div class="btn-group">
+                <button class="btn btn-ghost btn-sm" id="btn-export-history" type="button" title="导出历史记录为 JSON">导出</button>
+                <button class="btn btn-ghost btn-sm" id="btn-clear-history" type="button">清空记录</button>
+              </div>
             </div>
             <div class="history-list" id="history-list">
               <div class="history-empty">暂无历史翻译记录</div>
@@ -441,10 +509,11 @@
             <!-- Webcam Capture Controls -->
             <div class="enroll-webcam-panel hidden" id="enroll-webcam-panel">
               <p class="enroll-webcam-desc" id="enroll-webcam-desc">
-                请先在「实时翻译台」开启摄像头，对准单手或双手后连续采集 5 帧关键点样本。
+                点击下方按钮可直接在本页开启摄像头，对准单手或双手后连续采集 5 帧关键点样本。
               </p>
               <div class="webcam-capture-bar">
-                <button class="btn btn-subtle" id="btn-enroll-capture" type="button">采集当前帧 (0/5)</button>
+                <button class="btn btn-primary btn-sm" id="btn-enroll-webcam-toggle" type="button">开启摄像头</button>
+                <button class="btn btn-subtle btn-sm" id="btn-enroll-capture" type="button">采集当前帧 (0/5)</button>
                 <button class="btn btn-ghost btn-sm" id="btn-enroll-clear-frames" type="button">重置样本</button>
               </div>
               <div class="capture-dots" id="enroll-capture-dots">
@@ -488,12 +557,15 @@
         <div class="card-header">
           <div class="header-title-group">
             <h2 class="card-title">端到端单双手识别与手语翻译四阶段管线</h2>
-            <span class="card-sub">易靖国 (2016) / 周飞燕 (2017) / 关忠 (2026) · 支持单手 21 点与双手 42 点并行追踪</span>
+            <span class="card-sub">易靖国 (2016) / 周飞燕 (2017) / 关忠 (2026) · PyTorch CUDA 三分支加速与运动门控</span>
           </div>
-          <button class="btn btn-primary" id="btn-retrain-model" type="button">
-            <span class="spinner hidden" id="retrain-spinner"></span>
-            <span id="retrain-label">重新训练模型</span>
-          </button>
+          <div class="btn-group">
+            <span class="gpu-pill" id="gpu-device-badge" title="PyTorch 推理与训练计算设备">计算设备检测中…</span>
+            <button class="btn btn-primary" id="btn-retrain-model" type="button">
+              <span class="spinner hidden" id="retrain-spinner"></span>
+              <span id="retrain-label">GPU 重新训练</span>
+            </button>
+          </div>
         </div>
 
         <div class="pipeline-diagram">
@@ -513,9 +585,9 @@
           <div class="pipe-arrow" aria-hidden="true">→</div>
           <div class="pipe-node">
             <span class="pipe-num">03</span>
-            <h4>双分支 1D-CNN (ISLR)</h4>
-            <p>单手 66 类与双手 60+1 类双分支一维卷积网络 + 残差分支与余弦原型融合，自动判定组合双手词或独立双姿。</p>
-            <span class="pipe-tag">Dual-Branch 1D-CNN · 126 词</span>
+            <h4>三分支 1D-CNN + SE (GPU)</h4>
+            <p>PyTorch CUDA 加速单手 66 类、双手 134+1 类与独立汉语指拼 26 字母分支，融合通道注意力与余弦少样本原型。</p>
+            <span class="pipe-tag">Tri-Branch PyTorch · 200词+26字母</span>
           </div>
           <div class="pipe-arrow" aria-hidden="true">→</div>
           <div class="pipe-node pipe-node-accent">
@@ -562,7 +634,8 @@
             <div class="chart-controls">
               <div class="seg-control seg-sm" id="chart-model-switch" role="group" aria-label="切换评测模型">
                 <button class="seg-item active" type="button" data-chart-model="single" id="btn-chart-single">单手 (66类)</button>
-                <button class="seg-item" type="button" data-chart-model="dual" id="btn-chart-dual">双手 (61类)</button>
+                <button class="seg-item" type="button" data-chart-model="dual" id="btn-chart-dual">双手 (135类)</button>
+                <button class="seg-item" type="button" data-chart-model="fingerspell" id="btn-chart-fs">指拼 (26类)</button>
               </div>
               <div class="chart-legend">
                 <span class="legend-item"><i class="dot-loss"></i>Loss</span>
@@ -582,7 +655,7 @@
               <h3 class="card-title">混淆矩阵热力图</h3>
               <span class="card-sub">悬停查看真实/预测明细</span>
             </div>
-            <span class="mono-pill" id="cm-summary-pill">24 × 24</span>
+            <span class="mono-pill" id="cm-summary-pill">-- × --</span>
           </div>
           <div class="chart-canvas-wrap cm-wrap">
             <canvas id="chart-confusion"></canvas>
@@ -590,12 +663,26 @@
           </div>
         </article>
       </div>
+
+      <!-- Top Confused Pairs Diagnostic Card -->
+      <article class="card diag-card" id="top-confusions-card">
+        <div class="card-header compact">
+          <div class="header-title-group">
+            <h3 class="card-title">易混淆词对 Top 诊断</h3>
+            <span class="card-sub">自动提取当前所选分支验证集中的最高误判词对，辅助定位几何近邻手势</span>
+          </div>
+          <span class="mono-pill" id="diag-branch-pill">单手分支</span>
+        </div>
+        <div class="confusion-grid" id="top-confusions-list">
+          <div class="skeleton-loader">正在加载诊断明细…</div>
+        </div>
+      </article>
     </section>
   </main>
 
   <!-- Toast Notification -->
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v=20261227_2"></script>
 </body>
 </html>

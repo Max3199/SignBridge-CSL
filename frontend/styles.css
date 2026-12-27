@@ -755,7 +755,74 @@ body {
   height: 100%;
   width: 0%;
   background: #FFFFFF;
-  transition: width 0.14s var(--ease);
+  transition: width 0.14s var(--ease), background-color 0.18s ease;
+}
+
+.caption-stability-fill.is-emitted {
+  background: #34D399;
+}
+
+.caption-stability-fill.is-transition {
+  background: #F59E0B;
+}
+
+/* Trigger sensitivity & TTS policy strip inside stage footer */
+.stage-trigger-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 11px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.trigger-control-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.trigger-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.gate-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  transition: all 0.16s ease;
+}
+
+.gate-status-pill.is-holding {
+  background: #EFF6FF;
+  border-color: #BFDBFE;
+  color: #1D4ED8;
+}
+
+.gate-status-pill.is-emitted {
+  background: #ECFDF5;
+  border-color: #A7F3D0;
+  color: #047857;
+}
+
+.gate-status-pill.is-warn {
+  background: #FFFBEB;
+  border-color: #FDE68A;
+  color: #B45309;
 }
 
 /* Below-Stage Dual-Hand Status & Compact Telemetry Strip */
@@ -2082,4 +2149,224 @@ body {
   .caption-right {
     display: none;
   }
+}
+
+
+/* ==================== GPU BADGE, FINGERSPELL TAGS & DIAGNOSTICS ==================== */
+.gpu-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 9px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 500;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  color: var(--ink-secondary);
+}
+
+.gpu-pill.is-cuda {
+  background: #ECFDF5;
+  border-color: rgba(16, 185, 129, 0.35);
+  color: #047857;
+}
+
+.gp-fs-tag {
+  font-size: 9.5px;
+  font-weight: 600;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: #FEF3C7;
+  color: #B45309;
+  line-height: 1.5;
+}
+
+.gesture-pill.active .gp-fs-tag {
+  background: rgba(255, 255, 255, 0.22);
+  color: #FFFFFF;
+}
+
+.sign-hand-tag.is-fs {
+  background: rgba(180, 83, 9, 0.85);
+  color: #FFFFFF;
+}
+
+.sign-card-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.btn-del-custom {
+  border: 1px solid rgba(220, 38, 38, 0.28);
+  background: #FEF2F2;
+  color: var(--danger);
+  font-family: inherit;
+  font-size: 11.5px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.btn-del-custom:hover {
+  background: var(--danger);
+  color: #FFFFFF;
+}
+
+.diag-card {
+  margin-top: 16px;
+}
+
+.confusion-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 10px;
+}
+
+.confusion-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  background: var(--bg-page);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 12.5px;
+}
+
+.confusion-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.confusion-arrow {
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.confusion-count {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--accent-soft);
+  padding: 2px 7px;
+  border-radius: 6px;
+}
+
+.confusion-clean {
+  font-size: 12.5px;
+  color: #047857;
+  background: #ECFDF5;
+  border: 1px solid rgba(16, 185, 129, 0.25);
+  border-radius: 10px;
+  padding: 10px 14px;
+}
+
+
+/* ==================== BIDIRECTIONAL CHINESE-TO-SIGN CARD ==================== */
+.t2s-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.t2s-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.t2s-input {
+  flex: 1;
+  min-width: 220px;
+  padding: 8px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--bg-page);
+  color: var(--ink-primary);
+  font-family: inherit;
+  font-size: 13px;
+  outline: none;
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+.t2s-input:focus {
+  border-color: var(--solid-dark);
+  background: var(--bg-card);
+}
+
+#btn-t2s-voice.is-listening {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #FFFFFF;
+}
+
+.t2s-quick-examples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.t2s-output {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--bg-page);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.t2s-output.hidden {
+  display: none;
+}
+
+.t2s-gloss-track {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.t2s-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 7px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink-primary);
+  transition: all 0.18s var(--ease);
+}
+
+.t2s-chip.is-playing {
+  background: var(--solid-dark);
+  border-color: var(--solid-dark);
+  color: #FFFFFF;
+  transform: translateY(-1px);
+  box-shadow: 0 3px 10px rgba(17, 19, 24, 0.18);
+}
+
+.t2s-chip.is-done {
+  border-color: rgba(16, 185, 129, 0.4);
+  background: #ECFDF5;
+  color: #065F46;
+}
+
+.t2s-note {
+  font-size: 11.5px;
+  color: var(--ink-secondary);
 }

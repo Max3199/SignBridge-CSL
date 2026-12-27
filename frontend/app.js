@@ -56,7 +56,9 @@
     sessionId: "studio_" + Math.random().toString(36).slice(2, 10),
     activeTab: "live",
     ttsAuto: true,
-    recognitionMode: "auto", // "auto" | "two_hands" | "single"
+    ttsMode: "sentence",       // "sentence" | "word"
+    sensitivity: "standard",   // "strict" | "standard" | "sensitive"
+    recognitionMode: "auto",   // "auto" | "two_hands" | "single" | "fingerspell"
     mirrorWebcam: true,
 
     // Lexicon & Demo data
@@ -89,11 +91,28 @@
     mpLoaded: false,
     ws: null,
     wsReady: false,
+    wsInFlight: false,
+    wsInFlightTimer: null,
     lastRecognizeAt: 0,
+    lastNoHandSentAt: 0,
+    hadHandsInFrame: false,
     recognizeInFlight: false,
     latestWebcamHands: [], // [{landmarks, handedness}]
     latestIsoHands: [],    // [21x3, ...]
+    smoothedIsoHands: [],  // EMA-smoothed [21x3, ...] for steady real-webcam recognition
     latestHandLabels: [],  // ["左手", "右手"]
+
+    // Anti-spam TTS scheduling state
+    pendingSpeakTimer: null,
+    pendingSpeakText: "",
+    pendingSpeakDeadline: 0,
+    lastSpokenText: "",
+    lastSpokenAt: 0,
+
+    // Bidirectional Text-to-Sign state
+    t2sSpeed: 1.0,
+    t2sListening: false,
+    t2sRecognition: null,
 
     // Pipeline state
     glossSequence: [],
@@ -490,8 +509,9 @@
           const per = state.livePerHand[idx];
           if (!per || !per.best) return;
           const pct = Math.round((per.best.confidence || 0) * 100);
-          const txt = `${box.style.code} · ${per.best.gloss} ${pct}%`;
-          drawFloatingPill(ctx, txt, (box.bx1 + box.bx2) / 2, box.by1 - 16, w, box.style.tagBorder);
+          const confOk = state.liveRecognized.isConfident !== false && pct >= 58;
+          const txt = confOk ? `${box.style.code} · ${per.best.gloss} ${pct}%` : `${box.style.code} · 相似度 ${pct}%`;
+          drawFloatingPill(ctx, txt, (box.bx1 + box.bx2) / 2, box.by1 - 16, w, confOk ? box.style.tagBorder : "rgba(156, 163, 175, 0.45)");
         });
       } else {
         // Unified clean floating pill above primary / combined two-hand bounding box
@@ -503,8 +523,13 @@
         }
         const pct = Math.round((state.liveRecognized.confidence || 0) * 100);
         const prefix = state.liveHandMode === "two_hands" ? "双手 · " : "";
-        const txt = `${prefix}${state.liveRecognized.gloss}  ${pct}%`;
-        const border = state.liveHandMode === "two_hands" ? "rgba(96, 165, 250, 0.7)" : "rgba(255, 255, 255, 0.28)";
+        const isConf = state.liveRecognized.isConfident !== false;
+        const txt = isConf ? `${prefix}${state.liveRecognized.gloss}  ${pct}%` : `${prefix}相似度 ${pct}% · 暂不翻译`;
+        const border = !isConf
+          ? "rgba(156, 163, 175, 0.45)"
+          : state.liveHandMode === "two_hands"
+            ? "rgba(96, 165, 250, 0.7)"
+            : "rgba(255, 255, 255, 0.28)";
         drawFloatingPill(ctx, txt, (ux1 + ux2) / 2, uy1 - 18, w, border);
       }
     }
@@ -548,16 +573,123 @@
     return res.json();
   }
 
-  function speakChinese(text) {
-    if (!text || !("speechSynthesis" in window)) return;
+  const SENSITIVITY_HOLD_LABELS = {
+    strict: "0.85 秒",
+    standard: "0.7 秒",
+    sensitive: "0.4 秒",
+  };
+
+  function cancelPendingSpeech() {
+    if (state.pendingSpeakTimer) {
+      clearTimeout(state.pendingSpeakTimer);
+      state.pendingSpeakTimer = null;
+    }
+    state.pendingSpeakText = "";
+    state.pendingSpeakDeadline = 0;
+  }
+
+  function speakChinese(text, options = {}) {
+    const clean = String(text || "").trim();
+    if (!clean || !("speechSynthesis" in window)) return;
+    const force = Boolean(options.force);
+    const now = Date.now();
+    if (!force) {
+      if (clean === state.lastSpokenText && now - state.lastSpokenAt < 3500) {
+        return;
+      }
+      if (now - state.lastSpokenAt < 700) {
+        return;
+      }
+    }
     try {
       window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(text);
+      const utter = new SpeechSynthesisUtterance(clean);
       utter.lang = "zh-CN";
       utter.rate = 1.02;
       utter.pitch = 1.0;
       window.speechSynthesis.speak(utter);
+      state.lastSpokenText = clean;
+      state.lastSpokenAt = now;
     } catch (_) {}
+  }
+
+  function flushPendingSpeech() {
+    const text = state.pendingSpeakText;
+    cancelPendingSpeech();
+    if (!text || !state.ttsAuto) return;
+    speakChinese(text, { force: false });
+    const pill = $("#cslr-gate-pill");
+    if (pill) {
+      pill.textContent = "已播报整句";
+      pill.className = "gate-status-pill is-emitted";
+    }
+  }
+
+  function scheduleSentenceSpeech(text, delayMs = 1500) {
+    const clean = String(text || "").trim();
+    if (!clean || !state.ttsAuto) return;
+    if (state.pendingSpeakTimer) {
+      clearTimeout(state.pendingSpeakTimer);
+    }
+    state.pendingSpeakText = clean;
+    state.pendingSpeakDeadline = Date.now() + delayMs;
+    state.pendingSpeakTimer = setTimeout(() => {
+      flushPendingSpeech();
+    }, delayMs);
+  }
+
+  function expeditePendingSpeech(maxDelayMs = 750) {
+    if (!state.pendingSpeakText || !state.pendingSpeakTimer || !state.ttsAuto || state.ttsMode !== "sentence") {
+      return;
+    }
+    const remaining = state.pendingSpeakDeadline - Date.now();
+    if (remaining > maxDelayMs) {
+      scheduleSentenceSpeech(state.pendingSpeakText, maxDelayMs);
+    }
+  }
+
+  function updateGateStatusUI(cslr) {
+    const pill = $("#cslr-gate-pill");
+    const fill = $("#hud-stability-fill");
+    if (!cslr) return;
+
+    const progress = Math.max(
+      0,
+      Math.min(1, Number(typeof cslr.hold_progress === "number" ? cslr.hold_progress : cslr.stability) || 0)
+    );
+    const pct = Math.round(progress * 100);
+    const status = cslr.gate_status || "idle";
+
+    if (fill) {
+      fill.style.width = `${pct}%`;
+      fill.classList.toggle("is-emitted", status === "emitted");
+      fill.classList.toggle("is-transition", status === "transition");
+    }
+
+    if (!pill) return;
+    pill.className = "gate-status-pill";
+    if (status === "emitted") {
+      pill.textContent = cslr.emitted_gloss ? `已入词：${cslr.emitted_gloss}` : "已入词";
+      pill.classList.add("is-emitted");
+    } else if (status === "holding") {
+      pill.textContent = `定格确认 ${pct}%`;
+      pill.classList.add("is-holding");
+    } else if (status === "transition") {
+      pill.textContent = "移动过渡 · 已忽略";
+      pill.classList.add("is-warn");
+    } else if (status === "low_similarity" || status === "low_confidence" || status === "low_margin") {
+      pill.textContent = "相似度偏低 · 不翻译";
+      pill.classList.add("is-warn");
+    } else if (status === "cooldown") {
+      pill.textContent = "防连发冷却中";
+    } else if (status === "locked_duplicate") {
+      pill.textContent = "已锁定 · 请换动作";
+    } else if (status === "pingpong_blocked") {
+      pill.textContent = "防抖已拦截";
+      pill.classList.add("is-warn");
+    } else {
+      pill.textContent = state.pendingSpeakText ? "停顿后将播报整句" : "待机就绪";
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -712,7 +844,13 @@
   }
 
   function applyRecognizeResponse(data) {
-    if (!data) return;
+    if (!data || data.error) return;
+    if (data.event === "no_hand") {
+      if (data.cslr) {
+        updateGateStatusUI(data.cslr);
+      }
+      return;
+    }
 
     const handCount = Number(data.hand_count) || (Array.isArray(data.per_hand) ? data.per_hand.length : 1);
     const handMode = data.hand_mode || (handCount >= 2 ? "two_hands" : "single");
@@ -735,7 +873,9 @@
         ? "双手手语"
         : handMode === "two_hands_independent"
           ? "双手独立"
-          : "单手";
+          : handMode === "fingerspell"
+            ? "汉语指拼"
+            : "单手";
     const isDual = handMode === "two_hands" || handMode === "two_hands_independent";
 
     const overlayTag = $("#overlay-hand-tag");
@@ -749,11 +889,15 @@
       islrModeChip.classList.toggle("is-dual", isDual);
     }
 
-    // Best prediction
+    // Best prediction (always keep similarity/confidence percentage visible, but gate translation on threshold)
+    const isConfident = data.is_confident !== false;
+    const minConfPct = Math.round((Number(data.min_confidence_threshold) || 0.7) * 100);
     if (data.best) {
       const gloss = data.best.gloss || "—";
       const conf = Number(data.best.confidence) || 0;
+      const sim = typeof data.best.similarity === "number" ? Number(data.best.similarity) : conf;
       const confPct = Math.round(conf * 100);
+      const simPct = Math.round(sim * 100);
       const signInfo = state.signMap.get(gloss);
       const category =
         (Array.isArray(data.top_k) && data.top_k[0] && data.top_k[0].category) ||
@@ -761,37 +905,43 @@
         (handMode === "two_hands" ? "双手手语" : "手语词汇");
 
       state.liveRecognized = {
-        gloss,
+        gloss: isConfident ? gloss : `未达阈值(${gloss})`,
+        rawGloss: gloss,
+        isConfident,
         confidence: conf,
+        similarity: sim,
         category,
-        pinyin: signInfo ? signInfo.pinyin : "",
-        description:
-          handMode === "two_hands_independent" && state.livePerHand.length === 2
+        pinyin: isConfident && signInfo ? signInfo.pinyin : "",
+        description: !isConfident
+          ? `当前最接近「${gloss}」（识别率 ${confPct}% / 相似度 ${simPct}%，低于 ${minConfPct}% 阈值，暂不翻译）`
+          : handMode === "two_hands_independent" && state.livePerHand.length === 2
             ? `双手独立识别：${state.livePerHand.map((h) => `${h.handedness}「${h.best.gloss}」`).join(" + ")}`
             : signInfo
               ? (signInfo.description || signInfo.handshape || "")
               : "自定义手语词汇",
       };
 
-      $("#islr-best-gloss").textContent = gloss;
+      $("#islr-best-gloss").textContent = isConfident ? gloss : "未达阈值";
       $("#islr-conf-text").textContent = `${confPct}%`;
 
       const dock = $("#stage-meaning-dock");
-      if (dock) dock.classList.add("is-recognized");
-      $("#overlay-sign-gloss").textContent = gloss;
+      if (dock) dock.classList.toggle("is-recognized", isConfident);
+      $("#overlay-sign-gloss").textContent = isConfident ? gloss : `相似：${gloss}`;
       $("#overlay-sign-pinyin").textContent = state.liveRecognized.pinyin;
       $("#overlay-sign-conf").textContent = `${confPct}%`;
       $("#overlay-sign-desc").textContent = state.liveRecognized.description || `已识别手语词汇「${gloss}」`;
 
       if (state.mode === "webcam") {
-        $("#hud-active-sign").textContent = `${handCount === 2 ? "双手追踪" : "单手追踪"} · ${gloss}`;
+        $("#hud-active-sign").textContent = isConfident
+          ? `${handCount === 2 ? "双手追踪" : "单手追踪"} · ${gloss}`
+          : `${handCount === 2 ? "双手追踪" : "单手追踪"} · 相似度 ${confPct}%（未达阈值）`;
       }
 
       const circumference = 2 * Math.PI * 26;
       const offset = circumference * (1 - Math.max(0, Math.min(1, conf)));
       const ring = $("#islr-conf-ring");
       ring.style.strokeDashoffset = String(offset);
-      ring.style.stroke = confPct >= 75 ? "#181A20" : confPct >= 45 ? "#525866" : "#9CA3AF";
+      ring.style.stroke = isConfident ? "#181A20" : "#9CA3AF";
     }
 
     // Top-K bars
@@ -843,29 +993,81 @@
       }
     }
 
-    // CSLR stream & stability
+    // CSLR stream & stability / hold progress
     if (data.cslr) {
-      const stab = Math.max(0, Math.min(1, Number(data.cslr.stability) || 0));
-      $("#hud-stability-fill").style.width = `${Math.round(stab * 100)}%`;
+      updateGateStatusUI(data.cslr);
       if (Array.isArray(data.cslr.gloss_sequence)) {
         renderGlossStream(data.cslr.gloss_sequence);
       }
     }
 
-    // Inline translation from WebSocket
+    // Inline translation from WebSocket / REST (with anti-spam sentence-pause TTS)
     const emittedNew = Boolean(data.cslr && data.cslr.emitted_new);
+    const emittedGloss = data.cslr && data.cslr.emitted_gloss ? String(data.cslr.emitted_gloss) : "";
+    let translationText = "";
     if (data.slt && typeof data.slt === "object" && data.slt.translation) {
-      renderTranslationResult(data.slt, emittedNew);
+      translationText = String(data.slt.translation).trim();
+      renderTranslationResult(data.slt, false);
     } else if (typeof data.translation === "string" && data.translation.trim()) {
+      translationText = data.translation.trim();
       renderTranslationResult(
         {
-          translation: data.translation.trim(),
+          translation: translationText,
           grammar_notes: "实时连续手语词流 → 自然汉语翻译",
           confidence: data.best ? data.best.confidence : 0.9,
           mode: "ws_stream",
         },
-        emittedNew
+        false
       );
+    } else if (state.glossSequence.length === 0) {
+      const overlaySub = $("#overlay-live-subtitle");
+      const textEl = $("#slt-translation-text");
+      const noteEl = $("#slt-grammar-note");
+      const confPct = data.best ? Math.round((Number(data.best.confidence) || 0) * 100) : 0;
+      const holdTip = SENSITIVITY_HOLD_LABELS[state.sensitivity] || "0.7 秒";
+
+      if (isConfident && typeof data.live_preview === "string" && data.live_preview.trim()) {
+        if (overlaySub) overlaySub.textContent = `定格预览：${data.live_preview.trim()}`;
+        if (textEl) {
+          textEl.textContent = data.live_preview.trim();
+          textEl.classList.remove("is-placeholder");
+        }
+        if (noteEl) {
+          noteEl.textContent = `相似度达标（${confPct}%），保持定格 ${holdTip} 自动入词`;
+        }
+      } else {
+        // Low confidence / transition: DO NOT output translation, keep similarity % only
+        if (overlaySub) {
+          overlaySub.textContent =
+            data.cslr && data.cslr.is_transition
+              ? "手势移动过渡中 · 暂不翻译"
+              : `识别率 ${confPct}%（低于 ${minConfPct}% 阈值 · 暂不翻译）`;
+        }
+        if (textEl) {
+          textEl.textContent = `识别率偏低（${confPct}% < ${minConfPct}%），暂不翻译，请摆出清晰标准手势…`;
+          textEl.classList.add("is-placeholder");
+        }
+        if (noteEl) {
+          noteEl.textContent =
+            data.cslr && data.cslr.is_transition
+              ? `手势移动中已忽略，摆稳并定格 ${holdTip} 后再翻译`
+              : `仅展示实时相似度百分比，达到 ${minConfPct}% 以上并定格 ${holdTip} 后才会翻译`;
+        }
+      }
+    }
+
+    if (emittedNew && !state.isPlayingDemo && state.ttsAuto && translationText) {
+      if (state.ttsMode === "word") {
+        cancelPendingSpeech();
+        speakChinese(emittedGloss || translationText, { force: false });
+      } else {
+        const pauseDelay = state.mode === "webcam" ? 1500 : 1000;
+        scheduleSentenceSpeech(translationText, pauseDelay);
+        const noteEl = $("#slt-grammar-note");
+        if (noteEl && state.mode === "webcam") {
+          noteEl.textContent = `已录入「${emittedGloss || "新词"}」· 停顿 ${(pauseDelay / 1000).toFixed(1)} 秒或移开手后自动播报整句`;
+        }
+      }
     }
   }
 
@@ -918,11 +1120,18 @@
     state.lastTranslation = res.translation;
 
     if (autoSpeak && state.ttsAuto) {
-      speakChinese(res.translation);
+      cancelPendingSpeech();
+      speakChinese(res.translation, { force: true });
     }
   }
 
-  async function sendRecognizeHands(handsList, appendToCslr = true, handedness = null) {
+  async function sendRecognizeHands(
+    handsList,
+    appendToCslr = true,
+    handedness = null,
+    modeOverride = null,
+    sensitivityOverride = null
+  ) {
     const cleanHands = (Array.isArray(handsList) ? handsList : []).map(normalizeLandmarks).filter(Boolean);
     if (cleanHands.length === 0) return null;
     try {
@@ -931,7 +1140,8 @@
         handedness: handedness || (cleanHands.length === 2 ? ["左手", "右手"] : ["右手"]),
         session_id: state.sessionId,
         append_to_cslr: appendToCslr,
-        recognition_mode: state.recognitionMode,
+        recognition_mode: modeOverride || state.recognitionMode,
+        sensitivity: sensitivityOverride || state.sensitivity,
       };
       if (cleanHands.length === 1) {
         payload.landmarks = cleanHands[0];
@@ -949,6 +1159,7 @@
   }
 
   async function triggerTranslate(saveHistory = true, fallbackGlosses = null) {
+    cancelPendingSpeech();
     const glosses = state.glossSequence.length > 0 ? state.glossSequence : fallbackGlosses || [];
     if (glosses.length === 0) {
       showToast("当前手语词流为空，请先演示或触发手势");
@@ -983,7 +1194,8 @@
     const myToken = token !== null ? token : ++state.playbackToken;
     state.mode = "sim";
     const isTwo = sign.hand_mode === "two" || (sign.hands_required && sign.hands_required === 2);
-    state.activeSignLabel = `${isTwo ? "双手演示" : "单手演示"} · ${sign.gloss}`;
+    const isFs = sign.hand_mode === "fingerspell" || sign.category === "汉语指拼";
+    state.activeSignLabel = `${isFs ? "字母指拼" : isTwo ? "双手演示" : "单手演示"} · ${sign.gloss}`;
     $("#hud-active-sign").textContent = state.activeSignLabel;
 
     $$(".gesture-pill").forEach((el) => {
@@ -992,12 +1204,19 @@
 
     const frames = getSignHandFrames(sign);
     const stepIndices = [1, 3, 5, 7, 9, 11].map((i) => Math.min(i, frames.length - 1));
+    const modeOverride = isFs ? "fingerspell" : (isTwo ? "auto" : "single");
 
     for (let f = 0; f < frames.length; f++) {
       if (state.playbackToken !== myToken) return;
       state.targetHands = frames[f];
       if (stepIndices.includes(f)) {
-        await sendRecognizeHands(frames[f], appendToCslr, frames[f].length === 2 ? ["左手", "右手"] : ["右手"]);
+        await sendRecognizeHands(
+          frames[f],
+          appendToCslr,
+          frames[f].length === 2 ? ["左手", "右手"] : ["右手"],
+          modeOverride,
+          "sim"
+        );
       } else {
         await sleep(55);
       }
@@ -1011,6 +1230,7 @@
 
   async function playDemoSentence(demo) {
     if (!demo || !Array.isArray(demo.glosses)) return;
+    cancelPendingSpeech();
     if (state.webcamActive) {
       stopWebcam();
     }
@@ -1105,14 +1325,28 @@
       const proto = location.protocol === "https:" ? "wss:" : "ws:";
       const ws = new WebSocket(`${proto}//${location.host}/ws/stream`);
       state.ws = ws;
-      ws.onopen = () => { state.wsReady = true; };
+      ws.onopen = () => {
+        state.wsReady = true;
+        state.wsInFlight = false;
+      };
       ws.onmessage = (evt) => {
+        state.wsInFlight = false;
+        if (state.wsInFlightTimer) {
+          clearTimeout(state.wsInFlightTimer);
+          state.wsInFlightTimer = null;
+        }
         try {
           applyRecognizeResponse(JSON.parse(evt.data));
         } catch (_) {}
       };
-      ws.onclose = () => { state.wsReady = false; };
-      ws.onerror = () => { state.wsReady = false; };
+      ws.onclose = () => {
+        state.wsReady = false;
+        state.wsInFlight = false;
+      };
+      ws.onerror = () => {
+        state.wsReady = false;
+        state.wsInFlight = false;
+      };
     } catch (_) {
       state.wsReady = false;
     }
@@ -1196,8 +1430,8 @@
         hands.setOptions({
           maxNumHands: 2,
           modelComplexity: 1,
-          minDetectionConfidence: 0.45,
-          minTrackingConfidence: 0.45,
+          minDetectionConfidence: 0.65,
+          minTrackingConfidence: 0.65,
         });
         hands.onResults(onMediaPipeResults);
         if (typeof hands.initialize === "function") {
@@ -1214,6 +1448,12 @@
       btn.classList.add("is-active");
       label.textContent = "关闭摄像头";
       btn.disabled = false;
+      const enrollCamBtn = $("#btn-enroll-webcam-toggle");
+      if (enrollCamBtn) {
+        enrollCamBtn.textContent = "关闭摄像头";
+        enrollCamBtn.classList.add("is-active");
+      }
+      updateEnrollCaptions();
 
       connectStreamWebSocket();
       runWebcamDetectionLoop();
@@ -1255,7 +1495,23 @@
     if (!pts || !videoEl || !videoEl.videoWidth || !videoEl.videoHeight) return pts;
     const aspect = videoEl.videoWidth / videoEl.videoHeight;
     if (!Number.isFinite(aspect) || aspect <= 0.1) return pts;
-    return pts.map(([x, y, z]) => [0.5 + (x - 0.5) * aspect, y, z * aspect]);
+    // Correct XY aspect ratio without amplifying noisy monocular Z depth
+    return pts.map(([x, y, z]) => [0.5 + (x - 0.5) * aspect, y, z]);
+  }
+
+  function smoothIsoHandsList(rawIsoHands, alpha = 0.62) {
+    if (!Array.isArray(rawIsoHands) || rawIsoHands.length === 0) {
+      state.smoothedIsoHands = [];
+      return [];
+    }
+    if (!Array.isArray(state.smoothedIsoHands) || state.smoothedIsoHands.length !== rawIsoHands.length) {
+      state.smoothedIsoHands = rawIsoHands.map((h) => h.map((p) => [...p]));
+      return state.smoothedIsoHands;
+    }
+    state.smoothedIsoHands = rawIsoHands.map((h, hi) =>
+      lerpLandmarks(state.smoothedIsoHands[hi], h, alpha)
+    );
+    return state.smoothedIsoHands;
   }
 
   function inferHandSide(rawLandmarks, mpHandedness, index, totalHands) {
@@ -1311,37 +1567,62 @@
       }
 
       state.latestWebcamHands = entries;
-      state.latestIsoHands = entries.map((e) => e.iso);
+      const rawIso = entries.map((e) => e.iso);
+      state.latestIsoHands = smoothIsoHandsList(rawIso, 0.45);
       state.latestHandLabels = entries.map((e) => e.label);
+      state.hadHandsInFrame = true;
 
       if (badge) badge.classList.add("has-hands");
       $("#hud-hand-count").textContent = `${entries.length} 手`;
 
       const now = performance.now();
-      if (now - state.lastRecognizeAt > 95) {
-        state.lastRecognizeAt = now;
+      if (now - state.lastRecognizeAt > 120) {
         const payload = {
           hands: state.latestIsoHands,
           handedness: state.latestHandLabels,
           session_id: state.sessionId,
           recognition_mode: state.recognitionMode,
+          sensitivity: state.sensitivity,
         };
         if (state.latestIsoHands.length === 1) {
           payload.landmarks = state.latestIsoHands[0];
         }
 
         if (state.wsReady && state.ws && state.ws.readyState === WebSocket.OPEN) {
-          state.ws.send(JSON.stringify(payload));
-        } else if (!state.recognizeInFlight) {
-          state.recognizeInFlight = true;
-          sendRecognizeHands(state.latestIsoHands, true, state.latestHandLabels).finally(() => {
-            state.recognizeInFlight = false;
-          });
+          if (!state.wsInFlight) {
+            state.lastRecognizeAt = now;
+            state.wsInFlight = true;
+            if (state.wsInFlightTimer) clearTimeout(state.wsInFlightTimer);
+            state.wsInFlightTimer = setTimeout(() => {
+              state.wsInFlight = false;
+            }, 650);
+            state.ws.send(JSON.stringify(payload));
+          }
+        } else {
+          if (!state.ws || state.ws.readyState === WebSocket.CLOSED) {
+            connectStreamWebSocket();
+          }
+          if (!state.recognizeInFlight) {
+            state.lastRecognizeAt = now;
+            state.recognizeInFlight = true;
+            sendRecognizeHands(
+              state.latestIsoHands,
+              true,
+              state.latestHandLabels,
+              null,
+              state.sensitivity
+            ).finally(() => {
+              state.recognizeInFlight = false;
+            });
+          }
         }
       }
     } else {
+      const justLeftFrame = state.hadHandsInFrame;
+      state.hadHandsInFrame = false;
       state.latestWebcamHands = [];
       state.latestIsoHands = [];
+      state.smoothedIsoHands = [];
       state.latestHandLabels = [];
       state.liveRecognized = null;
       state.livePerHand = [];
@@ -1351,21 +1632,70 @@
       $("#hud-active-sign").textContent = "未检测到手部";
       updateHandSlotsUI([], "single");
 
+      const fill = $("#hud-stability-fill");
+      if (fill) {
+        fill.style.width = "0%";
+        fill.classList.remove("is-emitted", "is-transition");
+      }
+
+      const now = performance.now();
+      if (
+        state.wsReady &&
+        state.ws &&
+        state.ws.readyState === WebSocket.OPEN &&
+        (justLeftFrame || now - state.lastNoHandSentAt > 350)
+      ) {
+        state.lastNoHandSentAt = now;
+        try {
+          state.ws.send(
+            JSON.stringify({
+              action: "no_hand",
+              session_id: state.sessionId,
+              sensitivity: state.sensitivity,
+            })
+          );
+        } catch (_) {}
+      }
+
+      // Putting hands down expedites pending sentence broadcast promptly
+      if (justLeftFrame) {
+        expeditePendingSpeech(750);
+      }
+
+      const pill = $("#cslr-gate-pill");
+      if (pill) {
+        pill.className = "gate-status-pill";
+        pill.textContent = state.pendingSpeakText ? "即将播报整句…" : "未检测到手部";
+      }
+
       const dock = $("#stage-meaning-dock");
       if (dock) dock.classList.remove("is-recognized");
       $("#overlay-sign-gloss").textContent = "请伸出单手或双手";
       $("#overlay-sign-pinyin").textContent = "";
       $("#overlay-sign-conf").textContent = "--%";
-      $("#overlay-sign-desc").textContent = "检测到 21/42 关键点后，将自动实时识别单手及双手手语";
+      $("#overlay-sign-desc").textContent = "检测到 21/42 关键点后，稳定定格即可防误触录入单手及双手手语";
     }
   }
 
   function stopWebcam() {
     state.webcamActive = false;
     state.mode = "sim";
+    state.wsInFlight = false;
+    state.hadHandsInFrame = false;
+    if (state.wsInFlightTimer) {
+      clearTimeout(state.wsInFlightTimer);
+      state.wsInFlightTimer = null;
+    }
+    cancelPendingSpeech();
     state.latestWebcamHands = [];
     state.latestIsoHands = [];
+    state.smoothedIsoHands = [];
     state.latestHandLabels = [];
+    const pill = $("#cslr-gate-pill");
+    if (pill) {
+      pill.className = "gate-status-pill";
+      pill.textContent = "待机就绪";
+    }
 
     if (state.webcamStream) {
       state.webcamStream.getTracks().forEach((t) => t.stop());
@@ -1387,6 +1717,12 @@
     btn.classList.remove("is-active");
     btn.disabled = false;
     $("#btn-webcam-label").textContent = "开启摄像头";
+    const enrollCamBtn = $("#btn-enroll-webcam-toggle");
+    if (enrollCamBtn) {
+      enrollCamBtn.textContent = "开启摄像头";
+      enrollCamBtn.classList.remove("is-active");
+    }
+    updateEnrollCaptions();
     $("#hud-mode-badge").classList.remove("is-webcam", "has-hands");
     $("#hud-mode-text").textContent = "虚拟仿真";
     $("#hud-active-sign").textContent = state.idleSign ? `当前手势 · ${state.idleSign.gloss}` : "虚拟手势待机";
@@ -1404,7 +1740,10 @@
       dot.classList.add("online");
       const acc = typeof h.accuracy === "number" ? `${(h.accuracy * 100).toFixed(1)}%` : "--%";
       const dAcc = typeof h.dual_accuracy === "number" && h.dual_accuracy > 0 ? `/${(h.dual_accuracy * 100).toFixed(1)}%` : "";
-      text.textContent = `${h.num_classes || 32}词 · ${acc}${dAcc}`;
+      const devTag = h.compute && h.compute.device_type === "cuda" ? "GPU" : "CPU";
+      const coreN = h.num_classes || 200;
+      const fsN = h.fingerspell_classes || 26;
+      text.textContent = `${devTag} · ${coreN}词+${fsN}字母 · ${acc}${dAcc}`;
     } catch (_) {
       dot.classList.remove("online");
       dot.classList.add("offline");
@@ -1496,7 +1835,12 @@
     $("#quick-gesture-deck").innerHTML = filtered
       .map((s) => {
         const isTwo = s.hand_mode === "two" || s.hands_required === 2;
-        const badge = isTwo ? '<span class="gp-dual-tag">双</span>' : "";
+        const isFs = s.hand_mode === "fingerspell" || s.category === "汉语指拼";
+        const badge = isFs
+          ? '<span class="gp-fs-tag">拼</span>'
+          : isTwo
+            ? '<span class="gp-dual-tag">双</span>'
+            : "";
         return `
           <button class="gesture-pill" type="button" data-gloss="${escapeHtml(s.gloss)}">
             ${badge}
@@ -1537,12 +1881,19 @@
     grid.innerHTML = filtered
       .map((s, idx) => {
         const isTwo = s.hand_mode === "two" || s.hands_required === 2;
+        const isFs = s.hand_mode === "fingerspell" || s.category === "汉语指拼";
+        const isCustom = Boolean(s.is_custom || s.gesture_type === "custom");
+        const modeTagCls = isFs ? "is-fs" : isTwo ? "is-dual" : "";
+        const modeTagText = isFs ? "指拼" : isTwo ? "双手" : "单手";
+        const delBtn = isCustom
+          ? `<button class="btn-del-custom" type="button" data-del-id="${escapeHtml(s.id)}" data-del-gloss="${escapeHtml(s.gloss)}" title="删除该自定义手势">删除</button>`
+          : "";
         return `
           <article class="sign-card" data-sign-gloss="${escapeHtml(s.gloss)}">
             <div class="sign-canvas-box">
               <canvas class="lex-mini-canvas" data-canvas-idx="${idx}" data-gloss="${escapeHtml(s.gloss)}"></canvas>
-              <span class="sign-hand-tag ${isTwo ? "is-dual" : ""}">${isTwo ? "双手" : "单手"}</span>
-              <span class="sign-type-tag">${escapeHtml(s.gesture_type === "dynamic" ? "动态" : "静态")}</span>
+              <span class="sign-hand-tag ${modeTagCls}">${modeTagText}</span>
+              <span class="sign-type-tag">${escapeHtml(s.gesture_type === "dynamic" ? "动态" : isCustom ? "自定义" : "静态")}</span>
             </div>
             <div class="sign-card-body">
               <div class="sign-head">
@@ -1552,9 +1903,12 @@
               <p class="sign-desc">${escapeHtml(s.handshape || s.description || "标准中国手语手势")}</p>
               <div class="sign-foot">
                 <span class="category-chip">${escapeHtml(s.category || "通用")}</span>
-                <button class="btn btn-subtle btn-sm btn-try-sign" type="button" data-try-gloss="${escapeHtml(s.gloss)}">
-                  ▶ 试演
-                </button>
+                <div class="sign-card-actions">
+                  ${delBtn}
+                  <button class="btn btn-subtle btn-sm btn-try-sign" type="button" data-try-gloss="${escapeHtml(s.gloss)}">
+                    ▶ 试演
+                  </button>
+                </div>
               </div>
             </div>
           </article>
@@ -1734,30 +2088,86 @@
     if (state.chartModel === "dual" && m.dual_hand) {
       return m.dual_hand;
     }
+    if (state.chartModel === "fingerspell" && m.fingerspell) {
+      return m.fingerspell;
+    }
     return m;
+  }
+
+  function renderTopConfusions() {
+    const container = $("#top-confusions-list");
+    const pill = $("#diag-branch-pill");
+    if (!container) return;
+    const m = getActiveChartMetrics();
+    const branchNames = { single: "单手分支 (66类)", dual: "双手分支 (135类)", fingerspell: "汉语指拼分支 (26字母)" };
+    if (pill) pill.textContent = branchNames[state.chartModel] || "单手分支";
+
+    const items = m && Array.isArray(m.top_confusions) ? m.top_confusions : [];
+    if (items.length === 0) {
+      container.innerHTML = '<div class="confusion-clean">当前分支验证集零混淆（100% 分类精准）！</div>';
+      return;
+    }
+    container.innerHTML = items
+      .map(
+        (it) => `
+          <div class="confusion-item">
+            <span class="confusion-pair">
+              <span>${escapeHtml(it.true_gloss)}</span>
+              <span class="confusion-arrow">→ 误判为</span>
+              <span>${escapeHtml(it.pred_gloss)}</span>
+            </span>
+            <span class="confusion-count">${it.count} 次</span>
+          </div>
+        `
+      )
+      .join("");
   }
 
   function renderMetricsKPIs(m) {
     if (!m) return;
     const dm = m.dual_hand || {};
+    const fm = m.fingerspell || {};
+    const comp = m.compute || {};
     $("#kpi-accuracy").textContent = typeof m.accuracy === "number" ? `${(m.accuracy * 100).toFixed(2)}%` : "--%";
-    $("#kpi-dual-accuracy").textContent = typeof dm.accuracy === "number" ? `双手模型 ${(dm.accuracy * 100).toFixed(2)}%` : "双手模型 --%";
+    const dAccStr = typeof dm.accuracy === "number" ? `双手 ${(dm.accuracy * 100).toFixed(2)}%` : "双手 --%";
+    const fAccStr = typeof fm.accuracy === "number" ? ` · 指拼 ${(fm.accuracy * 100).toFixed(2)}%` : "";
+    $("#kpi-dual-accuracy").textContent = `${dAccStr}${fAccStr}`;
 
     $("#kpi-f1").textContent = typeof m.macro_f1 === "number" ? `${(m.macro_f1 * 100).toFixed(2)}%` : "--%";
-    $("#kpi-dual-f1").textContent = typeof dm.macro_f1 === "number" ? `双手 Macro-F1 ${(dm.macro_f1 * 100).toFixed(2)}%` : "双手 Macro-F1 --%";
+    const dF1Str = typeof dm.macro_f1 === "number" ? `双手 ${(dm.macro_f1 * 100).toFixed(2)}%` : "双手 --%";
+    const fF1Str = typeof fm.macro_f1 === "number" ? ` · 指拼 ${(fm.macro_f1 * 100).toFixed(2)}%` : "";
+    $("#kpi-dual-f1").textContent = `${dF1Str}${fF1Str}`;
 
     $("#kpi-latency").textContent = typeof m.avg_latency_ms === "number" ? `${m.avg_latency_ms.toFixed(2)} ms` : "-- ms";
-    $("#kpi-dual-latency").textContent = typeof dm.avg_latency_ms === "number" ? `双手推理 ${dm.avg_latency_ms.toFixed(2)} ms` : "双手推理 -- ms";
+    $("#kpi-dual-latency").textContent = typeof dm.avg_latency_ms === "number"
+      ? `双手 ${dm.avg_latency_ms.toFixed(2)} ms · 训练 ${m.train_duration_s || "--"}s`
+      : "双手推理 -- ms";
 
     const singleN = m.num_classes || 66;
-    const dualN = m.num_dual_classes || (dm.num_sign_classes || 60);
+    const dualN = m.num_dual_classes || (dm.num_sign_classes || 134);
+    const fsN = m.num_fingerspell_classes || (fm.num_classes || 26);
     const dualOutN = dm.num_total_outputs || dualN + 1;
-    $("#kpi-classes").textContent = `${singleN + dualN} 词`;
-    $("#kpi-arch-detail").textContent = `单手 ${singleN} 词 + 双手 ${dualN} 词 · 双分支 1D-CNN`;
+    $("#kpi-classes").textContent = `${singleN + dualN} 词 + ${fsN} 字母`;
+    $("#kpi-arch-detail").textContent = `单手 ${singleN} + 双手 ${dualN} + 指拼 ${fsN} · 三分支 PyTorch`;
+
+    const gpuBadge = $("#gpu-device-badge");
+    if (gpuBadge) {
+      if (comp.device_type === "cuda") {
+        gpuBadge.classList.add("is-cuda");
+        gpuBadge.textContent = `CUDA · ${comp.device_name || "GPU"} (${comp.peak_vram_mb || 0} MB)`;
+      } else {
+        gpuBadge.classList.remove("is-cuda");
+        gpuBadge.textContent = comp.device_name || "CPU 推理模式";
+      }
+    }
+
     const btnSingle = $("#btn-chart-single");
     const btnDual = $("#btn-chart-dual");
+    const btnFs = $("#btn-chart-fs");
     if (btnSingle) btnSingle.textContent = `单手 (${singleN}类)`;
     if (btnDual) btnDual.textContent = `双手 (${dualOutN}类)`;
+    if (btnFs) btnFs.textContent = `指拼 (${fsN}类)`;
+    renderTopConfusions();
   }
 
   function drawTrainingChart() {
@@ -2055,6 +2465,7 @@
         requestAnimationFrame(() => {
           drawTrainingChart();
           drawConfusionMatrix();
+          renderTopConfusions();
         });
       }
     }
@@ -2073,7 +2484,51 @@
       btn.classList.toggle("active", state.ttsAuto);
       btn.setAttribute("aria-pressed", String(state.ttsAuto));
       $("#tts-label").textContent = state.ttsAuto ? "自动朗读" : "已静音";
+      if (!state.ttsAuto) {
+        cancelPendingSpeech();
+        if ("speechSynthesis" in window) {
+          try { window.speechSynthesis.cancel(); } catch (_) {}
+        }
+      }
     });
+
+    // Trigger sensitivity segmented control (严谨 / 标准 / 灵敏)
+    const sensGroup = $("#sensitivity-mode-group");
+    if (sensGroup) {
+      sensGroup.addEventListener("click", (e) => {
+        const btn = e.target.closest(".seg-item");
+        if (!btn) return;
+        state.sensitivity = btn.dataset.sensitivity || "standard";
+        $$("#sensitivity-mode-group .seg-item").forEach((el) => {
+          el.classList.toggle("active", el === btn);
+        });
+        const names = {
+          strict: "严谨防误触（识别率 ≥ 78%，定格 0.85s）",
+          standard: "标准防误触（识别率 ≥ 70%，定格 0.7s，推荐默认）",
+          sensitive: "灵敏响应（识别率 ≥ 58%，定格 0.4s）",
+        };
+        showToast(`触发灵敏度已切换为：${names[state.sensitivity] || state.sensitivity}`);
+      });
+    }
+
+    // TTS delivery mode segmented control (成句播报 / 逐词播报)
+    const ttsModeGroup = $("#tts-mode-group");
+    if (ttsModeGroup) {
+      ttsModeGroup.addEventListener("click", (e) => {
+        const btn = e.target.closest(".seg-item");
+        if (!btn) return;
+        state.ttsMode = btn.dataset.ttsMode || "sentence";
+        $$("#tts-mode-group .seg-item").forEach((el) => {
+          el.classList.toggle("active", el === btn);
+        });
+        cancelPendingSpeech();
+        showToast(
+          state.ttsMode === "sentence"
+            ? "已切换为「成句播报」：停顿或放下手后统一朗读完整句"
+            : "已切换为「逐词播报」：每稳定入词后仅朗读新词"
+        );
+      });
+    }
 
     // Recognition mode segmented control (智能双模 / 双手优先 / 仅单手)
     $("#recog-mode-group").addEventListener("click", (e) => {
@@ -2083,8 +2538,13 @@
       $$("#recog-mode-group .seg-item").forEach((el) => {
         el.classList.toggle("active", el === btn);
       });
-      const modeNames = { auto: "智能双模（自动单/双手）", two_hands: "双手优先模式", single: "仅单手模式" };
-      showToast(`已切换至${modeNames[state.recognitionMode]}`);
+      const modeNames = {
+        auto: "智能双模（自动单/双手）",
+        two_hands: "双手优先模式",
+        single: "仅单手模式",
+        fingerspell: "汉语字母指拼模式（A-Z）",
+      };
+      showToast(`已切换至${modeNames[state.recognitionMode] || state.recognitionMode}`);
     });
 
     // Mirror toggle
@@ -2112,6 +2572,195 @@
 
     $("#camera-notice-close").addEventListener("click", hideCameraNotice);
     $("#btn-stop-demo").addEventListener("click", stopDemoPlayback);
+
+    // Bidirectional Chinese Text / Voice -> 3D Sign Animation
+    async function runTextToSign(rawText) {
+      const text = (rawText || "").trim();
+      if (!text) {
+        showToast("请先输入中文语句或使用语音输入");
+        return;
+      }
+      if (state.webcamActive) {
+        stopWebcam();
+      }
+
+      const playBtn = $("#btn-t2s-play");
+      if (playBtn) playBtn.disabled = true;
+
+      try {
+        const res = await apiFetch("/api/text-to-sign", {
+          method: "POST",
+          body: JSON.stringify({ text }),
+        });
+        const items = Array.isArray(res.matched_items) ? res.matched_items : [];
+        const outputBox = $("#t2s-output");
+        const trackEl = $("#t2s-gloss-track");
+        const noteEl = $("#t2s-note");
+
+        if (outputBox) outputBox.classList.remove("hidden");
+        if (noteEl) noteEl.textContent = res.csl_notes || "";
+
+        if (items.length === 0) {
+          if (trackEl) trackEl.innerHTML = '<span class="t2s-note">未匹配到可演示的手语词汇，请尝试常用词或英文字母指拼。</span>';
+          showToast("未匹配到可演示的手语词");
+          return;
+        }
+
+        if (trackEl) {
+          trackEl.innerHTML = items
+            .map((it, idx) => {
+              const tag =
+                it.hand_mode === "fingerspell"
+                  ? '<span class="gp-fs-tag">拼</span>'
+                  : it.hand_mode === "two"
+                    ? '<span class="gp-dual-tag">双</span>'
+                    : "";
+              const arrow = idx < items.length - 1 ? '<span class="gloss-arrow">→</span>' : "";
+              return `<span class="t2s-chip" data-t2s-idx="${idx}">${tag}<span>${escapeHtml(it.gloss)}</span></span>${arrow}`;
+            })
+            .join("");
+        }
+
+        const myToken = ++state.playbackToken;
+        state.isPlayingDemo = true;
+        state.mode = "sim";
+        $("#btn-stop-demo").classList.remove("hidden");
+
+        const overlaySub = $("#overlay-live-subtitle");
+        if (overlaySub) overlaySub.textContent = `反向手语演示：${text}`;
+
+        const frameDelay = Math.round(52 / (state.t2sSpeed || 1.0));
+        const gapDelay = Math.round(210 / (state.t2sSpeed || 1.0));
+
+        for (let idx = 0; idx < items.length; idx++) {
+          if (state.playbackToken !== myToken) break;
+          const item = items[idx];
+          const sign = state.signMap.get(item.gloss);
+
+          $$("#t2s-gloss-track .t2s-chip").forEach((el) => {
+            const ci = Number(el.dataset.t2sIdx);
+            el.classList.toggle("is-playing", ci === idx);
+            el.classList.toggle("is-done", ci < idx);
+          });
+
+          if (!sign) continue;
+
+          const isTwo = sign.hand_mode === "two" || sign.hands_required === 2;
+          const isFs = sign.hand_mode === "fingerspell" || sign.category === "汉语指拼";
+          $("#hud-active-sign").textContent = `双向演示 (${idx + 1}/${items.length}) · ${sign.gloss}`;
+          $("#overlay-sign-gloss").textContent = sign.gloss;
+          $("#overlay-sign-pinyin").textContent = sign.pinyin || "";
+          $("#overlay-sign-conf").textContent = isFs ? "指拼" : isTwo ? "双手" : "单手";
+          $("#overlay-sign-desc").textContent = sign.handshape || sign.description || "";
+          const dock = $("#stage-meaning-dock");
+          if (dock) dock.classList.add("is-recognized");
+
+          state.liveHandMode = isFs ? "fingerspell" : isTwo ? "two_hands" : "single";
+          state.liveRecognized = { gloss: sign.gloss, confidence: 1.0, category: sign.category || "" };
+
+          const frames = getSignHandFrames(sign);
+          for (let f = 0; f < frames.length; f++) {
+            if (state.playbackToken !== myToken) break;
+            state.targetHands = frames[f];
+            await sleep(frameDelay);
+          }
+          if (state.playbackToken === myToken) {
+            state.idleSign = sign;
+            await sleep(gapDelay);
+          }
+        }
+
+        if (state.playbackToken === myToken) {
+          $$("#t2s-gloss-track .t2s-chip").forEach((el) => {
+            el.classList.remove("is-playing");
+            el.classList.add("is-done");
+          });
+          stopDemoUI();
+        }
+      } catch (err) {
+        showToast("反向手语转换失败：" + err.message);
+      } finally {
+        if (playBtn) playBtn.disabled = false;
+      }
+    }
+
+    const t2sForm = $("#t2s-form");
+    if (t2sForm) {
+      t2sForm.addEventListener("submit", (e) => {
+        e.preventDefault();
+        runTextToSign($("#t2s-input").value);
+      });
+    }
+
+    const t2sSpeedGroup = $("#t2s-speed-group");
+    if (t2sSpeedGroup) {
+      t2sSpeedGroup.addEventListener("click", (e) => {
+        const btn = e.target.closest(".seg-item");
+        if (!btn) return;
+        state.t2sSpeed = Number(btn.dataset.t2sSpeed) || 1.0;
+        $$("#t2s-speed-group .seg-item").forEach((el) => el.classList.toggle("active", el === btn));
+      });
+    }
+
+    const t2sExamples = $("#t2s-quick-examples");
+    if (t2sExamples) {
+      t2sExamples.addEventListener("click", (e) => {
+        const btn = e.target.closest(".mini-pill");
+        if (!btn) return;
+        const sample = btn.dataset.t2sSample || "";
+        const inp = $("#t2s-input");
+        if (inp) inp.value = sample;
+        runTextToSign(sample);
+      });
+    }
+
+    const t2sVoiceBtn = $("#btn-t2s-voice");
+    if (t2sVoiceBtn) {
+      t2sVoiceBtn.addEventListener("click", () => {
+        const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!SpeechRec) {
+          showToast("当前浏览器不支持语音识别，请直接输入中文文本（推荐使用 Chrome / Edge）");
+          return;
+        }
+        if (state.t2sListening && state.t2sRecognition) {
+          state.t2sRecognition.stop();
+          return;
+        }
+        try {
+          const rec = new SpeechRec();
+          rec.lang = "zh-CN";
+          rec.interimResults = false;
+          rec.maxAlternatives = 1;
+          state.t2sRecognition = rec;
+          state.t2sListening = true;
+          t2sVoiceBtn.classList.add("is-listening");
+          t2sVoiceBtn.textContent = "聆听中…";
+
+          rec.onresult = (event) => {
+            const transcript = event.results && event.results[0] && event.results[0][0] ? event.results[0][0].transcript : "";
+            if (transcript) {
+              $("#t2s-input").value = transcript;
+              showToast(`语音识别：${transcript}`);
+              runTextToSign(transcript);
+            }
+          };
+          rec.onerror = (ev) => {
+            showToast(`语音识别未完成：${ev && ev.error ? ev.error : "请检查麦克风权限"}`);
+          };
+          rec.onend = () => {
+            state.t2sListening = false;
+            t2sVoiceBtn.classList.remove("is-listening");
+            t2sVoiceBtn.textContent = "🎤 语音";
+          };
+          rec.start();
+        } catch (err) {
+          state.t2sListening = false;
+          t2sVoiceBtn.classList.remove("is-listening");
+          t2sVoiceBtn.textContent = "🎤 语音";
+          showToast("无法启动语音输入：" + err.message);
+        }
+      });
+    }
 
     // Demo sentences delegation
     $("#demo-sentences-container").addEventListener("click", (e) => {
@@ -2151,6 +2800,7 @@
       const btn = e.target.closest(".gloss-remove");
       if (!btn) return;
       const idx = Number(btn.dataset.removeIdx);
+      cancelPendingSpeech();
       try {
         const res = await apiFetch("/api/cslr/remove", {
           method: "POST",
@@ -2163,8 +2813,27 @@
       }
     });
 
-    // CSLR Reset & Immediate Translate
+    // CSLR Undo, Reset & Immediate Translate
+    const undoBtn = $("#btn-cslr-undo");
+    if (undoBtn) {
+      undoBtn.addEventListener("click", async () => {
+        cancelPendingSpeech();
+        try {
+          const res = await apiFetch("/api/cslr/undo", {
+            method: "POST",
+            body: JSON.stringify({ session_id: state.sessionId }),
+          });
+          renderGlossStream(res.gloss_sequence || []);
+          renderTranslationResult(res.slt || null, false);
+          showToast("已撤销上一个词元");
+        } catch (err) {
+          showToast("撤销失败：" + err.message);
+        }
+      });
+    }
+
     $("#btn-cslr-reset").addEventListener("click", async () => {
+      cancelPendingSpeech();
       try {
         const res = await apiFetch("/api/cslr/reset", {
           method: "POST",
@@ -2186,7 +2855,8 @@
         showToast("暂无可播报的翻译文本");
         return;
       }
-      speakChinese(state.lastTranslation);
+      cancelPendingSpeech();
+      speakChinese(state.lastTranslation, { force: true });
     });
 
     $("#btn-slt-copy").addEventListener("click", async () => {
@@ -2202,7 +2872,28 @@
       }
     });
 
-    // Clear History
+    // Export & Clear History
+    const exportBtn = $("#btn-export-history");
+    if (exportBtn) {
+      exportBtn.addEventListener("click", async () => {
+        try {
+          const payload = await apiFetch("/api/history/export");
+          const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8" });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = `signbridge_history_${Date.now()}.json`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          URL.revokeObjectURL(url);
+          showToast(`已导出 ${payload.count || 0} 条翻译历史`);
+        } catch (err) {
+          showToast("导出历史失败：" + err.message);
+        }
+      });
+    }
+
     $("#btn-clear-history").addEventListener("click", async () => {
       try {
         await apiFetch("/api/history", { method: "DELETE" });
@@ -2227,8 +2918,21 @@
       renderLexiconGrid();
     });
 
-    // Lexicon card "Try on Live Stage"
-    $("#lexicon-grid").addEventListener("click", (e) => {
+    // Lexicon card "Try on Live Stage" & "Delete Custom Sign"
+    $("#lexicon-grid").addEventListener("click", async (e) => {
+      const delBtn = e.target.closest(".btn-del-custom");
+      if (delBtn) {
+        const signId = delBtn.dataset.delId;
+        const gloss = delBtn.dataset.delGloss || signId;
+        try {
+          await apiFetch(`/api/custom-signs/${encodeURIComponent(signId)}`, { method: "DELETE" });
+          showToast(`已删除自定义手势「${gloss}」`);
+          await Promise.all([loadLexicon(), loadHealth()]);
+        } catch (err) {
+          showToast("删除失败：" + err.message);
+        }
+        return;
+      }
       const btn = e.target.closest(".btn-try-sign");
       if (!btn) return;
       const sign = state.signMap.get(btn.dataset.tryGloss);
@@ -2236,6 +2940,15 @@
       switchTab("live");
       setTimeout(() => playSingleSign(sign, true), 120);
     });
+
+    // In-page webcam toggle inside Tab 2 enrollment panel
+    const enrollCamBtn = $("#btn-enroll-webcam-toggle");
+    if (enrollCamBtn) {
+      enrollCamBtn.addEventListener("click", () => {
+        if (state.webcamActive) stopWebcam();
+        else startWebcam();
+      });
+    }
 
     // Enrollment hand mode (Single vs Two-Hand)
     $("#enroll-hand-single").addEventListener("click", () => {
@@ -2326,7 +3039,7 @@
 
     $("#enroll-form").addEventListener("submit", handleEnrollSubmit);
 
-    // Chart model switch (Single vs Dual)
+    // Chart model switch (Single vs Dual vs Fingerspell)
     $("#chart-model-switch").addEventListener("click", (e) => {
       const btn = e.target.closest(".seg-item");
       if (!btn) return;
@@ -2336,6 +3049,7 @@
       state.trainHoverIdx = null;
       drawTrainingChart();
       drawConfusionMatrix();
+      renderTopConfusions();
     });
 
     // Retrain model button
@@ -2345,7 +3059,7 @@
       const label = $("#retrain-label");
       btn.disabled = true;
       spinner.classList.remove("hidden");
-      label.textContent = "正在训练单双手模型…";
+      label.textContent = "GPU 联合训练中…";
 
       try {
         const updated = await apiFetch("/api/train", { method: "POST" });
@@ -2354,13 +3068,13 @@
         drawTrainingChart();
         drawConfusionMatrix();
         loadHealth();
-        showToast("单手与双手模型重新训练完成！");
+        showToast(`三分支模型训练完成（耗时 ${updated.train_duration_s || "--"}s）！`);
       } catch (err) {
         showToast("重新训练失败：" + err.message);
       } finally {
         btn.disabled = false;
         spinner.classList.add("hidden");
-        label.textContent = "重新训练模型";
+        label.textContent = "GPU 重新训练";
       }
     });
 

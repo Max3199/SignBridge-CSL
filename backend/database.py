@@ -1,5 +1,5 @@
 """
-SQLite 持久化存储模块：保存手语翻译历史记录与自定义少样本注册手势。
+SQLite 持久化存储模块：保存手语翻译历史记录与自定义少样本注册手势（完整 CRUD + 导出）。
 """
 
 from __future__ import annotations
@@ -148,3 +148,20 @@ class SignBridgeDB:
             }
             for r in rows
         ]
+
+    def delete_custom_sign(self, sign_id_or_gloss: str) -> dict[str, Any] | None:
+        """Delete a custom sign by sign_id or gloss and return its metadata if found."""
+        with closing(self._connect()) as conn:
+            row = conn.execute(
+                "SELECT sign_id, gloss, hand_mode FROM custom_signs WHERE sign_id = ? OR gloss = ? LIMIT 1",
+                (sign_id_or_gloss, sign_id_or_gloss),
+            ).fetchone()
+            if row is None:
+                return None
+            conn.execute("DELETE FROM custom_signs WHERE sign_id = ?", (row["sign_id"],))
+            conn.commit()
+            return {
+                "sign_id": row["sign_id"],
+                "gloss": row["gloss"],
+                "hand_mode": row["hand_mode"] or "single",
+            }
