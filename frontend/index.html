@@ -190,7 +190,7 @@
               </div>
 
               <div class="stage-footer-meta">
-                <span class="footer-desc" id="overlay-sign-desc">支持单手 42 词与双手 24 词（共 66 词）实时识别，内置本地手部追踪模型，开启摄像头即可使用</span>
+                <span class="footer-desc" id="overlay-sign-desc">支持单手 66 词与双手 60 词（共 126 词）实时识别，内置本地手部追踪模型，开启摄像头即可使用</span>
                 <div class="footer-metrics">
                   <span class="footer-kv">展开 <strong id="hud-openness">--%</strong></span>
                   <span class="footer-kv" id="footer-distance-wrap">间距 <strong id="hud-inter-dist">--</strong></span>
@@ -224,11 +224,14 @@
           <article class="card deck-card">
             <div class="card-header compact">
               <div class="header-title-group">
-                <h3 class="card-title">快捷手势触发</h3>
+                <h3 class="card-title">快捷手势触发 <span class="mono-pill" id="deck-count-pill">126 词</span></h3>
                 <span class="card-sub">点击词条驱动单手或双手骨骼仿真识别</span>
               </div>
-              <div class="mini-filter-group" id="deck-category-filters"></div>
+              <div class="deck-search-wrap">
+                <input type="search" id="deck-search" class="deck-search-input" placeholder="快搜手势或拼音…" />
+              </div>
             </div>
+            <div class="mini-filter-group deck-filters-row" id="deck-category-filters"></div>
             <div class="gesture-deck" id="quick-gesture-deck">
               <div class="skeleton-loader">正在加载手语词表…</div>
             </div>
@@ -390,6 +393,7 @@
                   <option value="紧急求助">紧急求助</option>
                   <option value="生活高频">生活高频</option>
                   <option value="情感社交">情感社交</option>
+                  <option value="时间形容">时间形容</option>
                   <option value="数字手势">数字手势</option>
                 </select>
               </label>
@@ -510,8 +514,8 @@
           <div class="pipe-node">
             <span class="pipe-num">03</span>
             <h4>双分支 1D-CNN (ISLR)</h4>
-            <p>单手 42 类与双手 24+1 类双分支一维卷积网络 + 残差分支与余弦原型融合，自动判定组合双手词或独立双姿。</p>
-            <span class="pipe-tag">Dual-Branch 1D-CNN · 66 词</span>
+            <p>单手 66 类与双手 60+1 类双分支一维卷积网络 + 残差分支与余弦原型融合，自动判定组合双手词或独立双姿。</p>
+            <span class="pipe-tag">Dual-Branch 1D-CNN · 126 词</span>
           </div>
           <div class="pipe-arrow" aria-hidden="true">→</div>
           <div class="pipe-node pipe-node-accent">
@@ -557,8 +561,8 @@
             </div>
             <div class="chart-controls">
               <div class="seg-control seg-sm" id="chart-model-switch" role="group" aria-label="切换评测模型">
-                <button class="seg-item active" type="button" data-chart-model="single">单手 (42类)</button>
-                <button class="seg-item" type="button" data-chart-model="dual">双手 (25类)</button>
+                <button class="seg-item active" type="button" data-chart-model="single" id="btn-chart-single">单手 (66类)</button>
+                <button class="seg-item" type="button" data-chart-model="dual" id="btn-chart-dual">双手 (61类)</button>
               </div>
               <div class="chart-legend">
                 <span class="legend-item"><i class="dot-loss"></i>Loss</span>

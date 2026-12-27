@@ -251,38 +251,63 @@ def build_two_hand_dataset(samples_per_class: int = 160, seed: int = 108) -> tup
             y_list.append(cls_idx)
 
     # Class len(TWO_HAND_LEXICON): "__other__" (non-bimanual independent single-hand pairs)
-    # Only generate pairs that do NOT collide with any of the 24 real two-hand signs!
+    # Dynamically exclude all symmetric & asymmetric single-hand pairs that match any of the 60 two-hand signs!
     other_cls = len(TWO_HAND_LEXICON)
-    # Pairs of single-hand IDs that are legitimately distinct from all 24 two-hand signs
-    bimanual_symmetric_ids = {
-        "tengtong", "num_5", "bangzhu", "nihao", "num_2", "qingwen",
-        "num_1", "meiguanxi", "weixian", "wo", "chifan", "xuyao",
-        "xuexi", "duibuqi", "zaijian", "shui",
+    # Single-hand IDs that are NOT symmetric two-hand signs (e.g. horizontal/downward/diagonal variants not doubled)
+    used_symmetric_ids = {
+        "tengtong", "num_5", "bangzhu", "nihao", "num_2", "qingwen", "num_1", "meiguanxi",
+        "weixian", "wo", "chifan", "xuyao", "xuexi", "duibuqi", "zaijian", "shui",
+        "zaoan", "jintian", "xiexie", "kaixin", "buhao", "yiyuan", "num_3", "num_8",
+        "jia", "num_9", "num_7", "num_4",
     }
-    bimanual_asym_pairs = {
+    # Asymmetric single-hand ID pairs used by our 32 asymmetric two-hand signs
+    used_asym_pairs = {
         frozenset({"meiguanxi", "nihao"}),
         frozenset({"meiguanxi", "tengtong"}),
         frozenset({"tengtong", "nihao"}),
         frozenset({"num_5", "bangzhu"}),
         frozenset({"meiguanxi", "shuijiao"}),
         frozenset({"nihao", "zainali"}),
+        frozenset({"nihao", "qingwen"}),
+        frozenset({"nihao", "num_1"}),
+        frozenset({"num_5", "tengtong"}),
+        frozenset({"meiguanxi", "num_1"}),
+        frozenset({"meiguanxi", "duibuqi"}),
+        frozenset({"meiguanxi", "chifan"}),
+        frozenset({"meiguanxi", "num_2"}),
+        frozenset({"meiguanxi", "wo"}),
+        frozenset({"meiguanxi", "qingwen"}),
+        frozenset({"meiguanxi", "xuexi"}),
+        frozenset({"nihao", "num_5"}),
+        frozenset({"nihao", "xuexi"}),
+        frozenset({"meiguanxi", "bangzhu"}),
+        frozenset({"tengtong", "num_1"}),
+        frozenset({"num_5", "jintian"}),
+        frozenset({"num_5", "qingwen"}),
+        frozenset({"bangzhu", "tengtong"}),
+        frozenset({"bangzhu", "chifan"}),
+        frozenset({"bangzhu", "num_2"}),
+        frozenset({"bangzhu", "xuyao"}),
+        frozenset({"nihao", "bangzhu"}),
+        frozenset({"meiguanxi", "ta"}),
+        frozenset({"num_5", "weixian"}),
     }
-    non_bi_pool = [s for s in CSL_LEXICON if s["id"] not in bimanual_symmetric_ids]
+    non_bi_pool = [s for s in CSL_LEXICON if s["id"] not in used_symmetric_ids]
 
-    n_other = int(samples_per_class * 2.0)
+    n_other = int(samples_per_class * 2.5)
     for s_i in range(n_other):
-        if s_i % 5 == 0 and non_bi_pool:
+        if s_i % 6 == 0 and non_bi_pool:
             s_a = non_bi_pool[int(rng.integers(0, len(non_bi_pool)))]
             s_b = s_a
         else:
-            for _ in range(10):
+            for _ in range(12):
                 i_a = int(rng.integers(0, len(CSL_LEXICON)))
                 i_b = int(rng.integers(0, len(CSL_LEXICON) - 1))
                 if i_b >= i_a:
                     i_b += 1
                 s_a = CSL_LEXICON[i_a]
                 s_b = CSL_LEXICON[i_b]
-                if frozenset({s_a["id"], s_b["id"]}) not in bimanual_asym_pairs:
+                if frozenset({s_a["id"], s_b["id"]}) not in used_asym_pairs:
                     break
 
         lm_a = _augment_landmarks(np.asarray(s_a["canonical_landmarks"], dtype=np.float32), rng, mirror_prob=0.5)
@@ -304,8 +329,8 @@ def build_two_hand_dataset(samples_per_class: int = 160, seed: int = 108) -> tup
 
 
 def train_dual_hand_model(
-    samples_per_class: int = 160,
-    epochs: int = 44,
+    samples_per_class: int = 120,
+    epochs: int = 48,
     batch_size: int = 64,
     lr: float = 0.004,
     seed: int = 108,
@@ -318,13 +343,13 @@ def train_dual_hand_model(
         X, y, test_size=0.2, random_state=seed, stratify=y
     )
 
-    num_dual_classes = len(TWO_HAND_LEXICON) + 1  # 24 two-hand signs + 1 "__other__"
+    num_dual_classes = len(TWO_HAND_LEXICON) + 1  # 60 two-hand signs + 1 "__other__"
     dual_model = CSLConvNet(
         input_dim=200,
         seq_len=25,
         in_channels=8,
-        c1=40,
-        c2=80,
+        c1=48,
+        c2=96,
         num_classes=num_dual_classes,
         seed=seed,
     )
@@ -384,8 +409,8 @@ def train_dual_hand_model(
 
 
 def train_and_save(
-    samples_per_class: int = 180,
-    epochs: int = 42,
+    samples_per_class: int = 140,
+    epochs: int = 48,
     batch_size: int = 64,
     lr: float = 0.004,
     seed: int = 42,
@@ -405,8 +430,8 @@ def train_and_save(
         input_dim=90,
         seq_len=15,
         in_channels=6,
-        c1=32,
-        c2=64,
+        c1=48,
+        c2=96,
         num_classes=len(CSL_LEXICON),
         seed=seed,
     )
@@ -445,8 +470,8 @@ def train_and_save(
 
     # Train companion dual-hand 200D 1D-CNN model
     _, dual_metrics = train_dual_hand_model(
-        samples_per_class=140,
-        epochs=44,
+        samples_per_class=120,
+        epochs=48,
         batch_size=batch_size,
         lr=lr,
         seed=seed + 66,
@@ -476,8 +501,8 @@ def train_and_save(
             "dual_input_dim": 200,
             "reshaped_input": "15 x 6 (单手) / 25 x 8 (双手)",
             "layers": [
-                f"Single-Hand: 90D -> Conv1D(6->32->64) + ResidualMLP -> {len(CSL_LEXICON)} Classes",
-                f"Dual-Hand: 200D (Mean+Diff+Inter-Hand 20D) -> Conv1D(8->40->80) + ResidualMLP -> {len(TWO_HAND_LEXICON)}+1 Classes",
+                f"Single-Hand: 90D -> Conv1D(6->48->96) + ResidualMLP -> {len(CSL_LEXICON)} Classes",
+                f"Dual-Hand: 200D (Mean+Diff+Inter-Hand 20D) -> Conv1D(8->48->96) + ResidualMLP -> {len(TWO_HAND_LEXICON)}+1 Classes",
                 "Cosine Prototype Fusion for Few-Shot Single & Dual-Hand Enrollment",
             ],
             "parameter_count": int(sum(int(v.size) for v in model.params.values()))

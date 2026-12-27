@@ -38,13 +38,13 @@ if errorlevel 1 (
 )
 
 if not exist "models\csl_cnn_weights.npz" (
-    echo [2/3] 未检测到预训练模型，正在自动训练 66 类单双手 1D-CNN 模型...
+    echo [2/3] 未检测到预训练模型，正在自动训练 126 类单双手 1D-CNN 模型...
     python -m backend.ml.train
 ) else if not exist "models\csl_dual_cnn_weights.npz" (
-    echo [2/3] 未检测到双手预训练模型，正在自动训练 66 类单双手 1D-CNN 模型...
+    echo [2/3] 未检测到双手预训练模型，正在自动训练 126 类单双手 1D-CNN 模型...
     python -m backend.ml.train
 ) else (
-    echo [2/3] 已加载预训练 66 类单双手双分支 1D-CNN 模型（42 单手 + 24 双手）。
+    echo [2/3] 已加载预训练 126 类单双手双分支 1D-CNN 模型（66 单手 + 60 双手）。
 )
 
 echo [3/3] 正在启动服务 http://127.0.0.1:8000 ...

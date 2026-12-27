@@ -64,6 +64,7 @@
     signMap: new Map(),
     demoSentences: [],
     deckCategory: "全部",
+    deckSearch: "",
     lexiconCategory: "全部",
     lexiconSearch: "",
 
@@ -1480,7 +1481,18 @@
   }
 
   function renderQuickDeck() {
-    const filtered = filterSignsByCategory(state.signs, state.deckCategory);
+    const q = (state.deckSearch || "").trim().toLowerCase();
+    const filtered = filterSignsByCategory(state.signs, state.deckCategory).filter((s) => {
+      if (!q) return true;
+      const hay = `${s.gloss} ${s.pinyin || ""} ${s.category || ""}`.toLowerCase();
+      return hay.includes(q);
+    });
+    const pill = $("#deck-count-pill");
+    if (pill) pill.textContent = `${filtered.length} 词`;
+    if (filtered.length === 0) {
+      $("#quick-gesture-deck").innerHTML = '<div class="skeleton-loader">未找到匹配的手势词条</div>';
+      return;
+    }
     $("#quick-gesture-deck").innerHTML = filtered
       .map((s) => {
         const isTwo = s.hand_mode === "two" || s.hands_required === 2;
@@ -1737,10 +1749,15 @@
     $("#kpi-latency").textContent = typeof m.avg_latency_ms === "number" ? `${m.avg_latency_ms.toFixed(2)} ms` : "-- ms";
     $("#kpi-dual-latency").textContent = typeof dm.avg_latency_ms === "number" ? `双手推理 ${dm.avg_latency_ms.toFixed(2)} ms` : "双手推理 -- ms";
 
-    const singleN = m.num_classes || 24;
-    const dualN = m.num_dual_classes || (dm.num_sign_classes || 8);
+    const singleN = m.num_classes || 66;
+    const dualN = m.num_dual_classes || (dm.num_sign_classes || 60);
+    const dualOutN = dm.num_total_outputs || dualN + 1;
     $("#kpi-classes").textContent = `${singleN + dualN} 词`;
     $("#kpi-arch-detail").textContent = `单手 ${singleN} 词 + 双手 ${dualN} 词 · 双分支 1D-CNN`;
+    const btnSingle = $("#btn-chart-single");
+    const btnDual = $("#btn-chart-dual");
+    if (btnSingle) btnSingle.textContent = `单手 (${singleN}类)`;
+    if (btnDual) btnDual.textContent = `双手 (${dualOutN}类)`;
   }
 
   function drawTrainingChart() {
@@ -1926,19 +1943,20 @@
     }
 
     ctx.fillStyle = "#525866";
-    ctx.font = `${Math.max(8.5, Math.min(11, cell * 0.62))}px "Noto Sans SC", sans-serif`;
+    const labelStride = n > 48 ? 3 : n > 28 ? 2 : 1;
+    ctx.font = `${Math.max(8, Math.min(10.5, cell * labelStride * 0.58))}px "Noto Sans SC", sans-serif`;
 
     ctx.textAlign = "right";
     ctx.textBaseline = "middle";
-    for (let r = 0; r < n; r++) {
-      const label = classes[r].length > 4 ? classes[r].slice(0, 4) : classes[r];
+    for (let r = 0; r < n; r += labelStride) {
+      const label = classes[r].length > 3 ? classes[r].slice(0, 3) : classes[r];
       ctx.fillText(label, startX - 6, startY + r * cell + cell / 2);
     }
 
     ctx.textAlign = "right";
     ctx.textBaseline = "middle";
-    for (let c = 0; c < n; c++) {
-      const label = classes[c].length > 4 ? classes[c].slice(0, 4) : classes[c];
+    for (let c = 0; c < n; c += labelStride) {
+      const label = classes[c].length > 3 ? classes[c].slice(0, 3) : classes[c];
       ctx.save();
       ctx.translate(startX + c * cell + cell / 2, startY + size + 7);
       ctx.rotate(-Math.PI / 3);
@@ -2103,7 +2121,15 @@
       if (demo) playDemoSentence(demo);
     });
 
-    // Deck category filter delegation
+    // Deck search & category filter delegation
+    const deckSearchEl = $("#deck-search");
+    if (deckSearchEl) {
+      deckSearchEl.addEventListener("input", (e) => {
+        state.deckSearch = e.target.value;
+        renderQuickDeck();
+      });
+    }
+
     $("#deck-category-filters").addEventListener("click", (e) => {
       const btn = e.target.closest(".mini-pill");
       if (!btn) return;

@@ -979,6 +979,33 @@ body {
 }
 
 /* Quick Gesture Deck */
+.deck-search-wrap {
+  display: flex;
+  align-items: center;
+}
+
+.deck-search-input {
+  width: 176px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-page);
+  color: var(--ink-primary);
+  font-family: inherit;
+  font-size: 12px;
+  outline: none;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.deck-search-input:focus {
+  border-color: var(--solid-dark);
+  background: var(--bg-card);
+}
+
+.deck-filters-row {
+  margin-bottom: 10px;
+}
+
 .mini-filter-group {
   display: flex;
   flex-wrap: wrap;
@@ -1013,6 +1040,9 @@ body {
   display: flex;
   flex-wrap: wrap;
   gap: 7px;
+  max-height: 230px;
+  overflow-y: auto;
+  padding-right: 4px;
 }
 
 .gesture-pill {
